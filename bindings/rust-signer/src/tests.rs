@@ -443,3 +443,71 @@ fn cache_selection_matches_literal_minimum() {
     }
     assert_eq!(cases, 54_000);
 }
+
+#[test]
+fn live_epoch_rejects_competitor_then_allows_reuse() {
+    let p = Parameters::new(2).unwrap();
+    let (pk, sk) = keys(p, 29);
+    let size = p.signature_bytes();
+    let s = Signer::new(p, &sk, 8, 1).unwrap();
+    let rendezvous = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| {
+            let mut signature = vec![0; size];
+            let result = s.sign_with(
+                b"owner",
+                &[],
+                None,
+                &mut signature,
+                |_| {},
+                |_| {
+                    rendezvous.wait();
+                    rendezvous.wait();
+                },
+            );
+            assert_eq!(result, Ok(size));
+            assert!(verify_reference(p, &pk, b"owner", &[], &signature));
+        });
+        rendezvous.wait();
+        let mut competitor = vec![0x6d; size];
+        let outcome = s.sign(b"contender", &[], None, &mut competitor);
+        rendezvous.wait();
+        assert_eq!(outcome, Err(Status::Busy));
+        assert!(competitor.iter().all(|&byte| byte == 0x6d));
+        first.join().unwrap();
+    });
+    let mut next = vec![0; size];
+    assert_eq!(s.sign(b"next", &[], None, &mut next), Ok(size));
+    assert!(verify_reference(p, &pk, b"next", &[], &next));
+    assert!(s.work.lock().unwrap().scrubbed());
+}
+
+#[test]
+fn all_worker_counts_sign_fast_parameter_set() {
+    let p = Parameters::new(2).unwrap();
+    let (pk, sk) = keys(p, 57);
+    let mut reference = vec![0; p.signature_bytes()];
+    let mut out = vec![0; p.signature_bytes()];
+    let msg = b"worker-count matrix";
+    let rand = Some([0x36; 16]);
+    assert!(sign_reference(
+        p,
+        &sk,
+        msg,
+        b"",
+        rand.as_ref().map(|x| &x[..]),
+        &mut reference
+    ));
+    for threads in 1..=18 {
+        for depth in 0..=2 {
+            let s = Signer::new(p, &sk, threads, depth).unwrap();
+            out.fill(0xff);
+            assert_eq!(
+                s.sign(msg, b"", rand.as_ref().map(|x| &x[..]), &mut out),
+                Ok(out.len())
+            );
+            assert_eq!(out, reference);
+            assert!(verify_reference(p, &pk, msg, b"", &out));
+        }
+    }
+}
