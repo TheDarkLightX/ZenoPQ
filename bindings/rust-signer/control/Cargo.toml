@@ -1,0 +1,11 @@
+[package]
+name = "slh-control"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+vstd = "=0.0.0-2026-12-06-0432"
+
+[package.metadata.verus]
+verify = true

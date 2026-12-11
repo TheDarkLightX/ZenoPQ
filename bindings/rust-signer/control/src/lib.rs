@@ -1,0 +1,382 @@
+#![forbid(unsafe_code)]
+//! The checked control functions are used directly by the Rust signer.
+use vstd::prelude::*;
+pub mod contract;
+#[allow(unused_imports)]
+use contract::*;
+
+verus! {
+pub fn constructor(n: usize, len: usize, threads: usize, cache: u8) -> (ok: bool)
+    ensures ok == valid_key(n as int, len as int, threads as int, cache as int),
+{
+    (n == 16 || n == 24 || n == 32) && len == 4*n && threads > 0 && threads <= 18 && cache <= 2
+}
+}
+
+verus! {
+
+/// Returns the admission decision and the only prefix that may be changed.
+pub fn request(ctx: usize, hedged: bool, randomness: usize, n: usize,
+               capacity: usize, size: usize) -> (result: (bool, usize))
+    ensures
+        result.0 == accepts(ctx as int, hedged, randomness as int, n as int, capacity as int, size as int),
+        result.1 == prefix(capacity as int, size as int),
+        result.1 <= capacity,
+        result.0 ==> result.1 == size,
+{
+    (ctx <= 255 && (!hedged || randomness == n) && capacity >= size,
+     if capacity < size { capacity } else { size })
+}
+
+pub fn signature_bytes(n: usize, d: usize, h: usize, a: usize, k: usize) -> (r: usize)
+    requires 1 <= n <= 32, 1 <= d <= 22, 1 <= h <= 9, 1 <= a <= 14, 1 <= k <= 35,
+    ensures r == signature(n as int,d as int,h as int,a as int,k as int), 0 < r <= 70336,
+{
+    assert(1 <= k * (1+a) <= 525) by (nonlinear_arith)
+        requires 1 <= k <= 35, 1 <= a <= 14;
+    assert(1 <= d * (2*n+3+h) <= 1672) by (nonlinear_arith)
+        requires 1 <= d <= 22, 1 <= n <= 32, 1 <= h <= 9;
+    let words = 1 + k * (1+a) + d * (2*n+3+h);
+    assert(1 <= n * words <= 70336) by (nonlinear_arith)
+        requires 1 <= n <= 32, 1 <= words <= 2198;
+    n * words
+}
+
+proof fn cut_bounds(jobs: int, lanes: int, i: int)
+    requires jobs >= 0, 0 < lanes, 0 <= i <= lanes,
+    ensures
+        0 <= i * (jobs / lanes) <= boundary(jobs,lanes,i) <= jobs,
+        i == 0 ==> boundary(jobs,lanes,i) == 0,
+        i == lanes ==> boundary(jobs,lanes,i) == jobs,
+        i < lanes ==> boundary(jobs,lanes,i) <= boundary(jobs,lanes,i+1),
+        i < lanes ==> jobs/lanes <= boundary(jobs,lanes,i+1)-boundary(jobs,lanes,i) <= jobs/lanes+1,
+{
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(jobs,lanes);
+    vstd::arithmetic::div_mod::lemma_mod_bound(jobs,lanes);
+    let q = jobs / lanes;
+    assert(q >= 0);
+    vstd::arithmetic::mul::lemma_mul_inequality(0,i,q);
+    vstd::arithmetic::mul::lemma_mul_inequality(i,lanes,q);
+    assert((i+1)*q == i*q+q) by (nonlinear_arith);
+}
+
+/// Computed over records, never byte offsets. The same cut ends one range
+/// and begins the next. Endpoints include zero-length batches.
+pub fn cut(jobs: usize, lanes: usize, i: usize) -> (r: usize)
+    requires 0 < lanes, i <= lanes,
+    ensures
+        r == boundary(jobs as int, lanes as int, i as int),
+        r <= jobs,
+        i == 0 ==> r == 0,
+        i == lanes ==> r == jobs,
+        i < lanes ==> r <= boundary(jobs as int, lanes as int, i+1),
+{
+    proof { cut_bounds(jobs as int, lanes as int, i as int); }
+    let tail = jobs % lanes;
+    i * (jobs / lanes) + if i < tail { i } else { tail }
+}
+
+proof fn locate(jobs:int, lanes:int, job:int, from:int) -> (i:int)
+    requires 0 <= job < jobs, 0 < lanes, 0 <= from <= lanes, boundary(jobs,lanes,from) <= job,
+    ensures 0 <= i < lanes, boundary(jobs,lanes,i) <= job < boundary(jobs,lanes,i+1),
+    decreases lanes-from,
+{
+    cut_bounds(jobs,lanes,lanes);
+    if job < boundary(jobs,lanes,from+1) { from }
+    else { locate(jobs,lanes,job,from+1) }
+}
+
+pub proof fn one_owner(jobs: int, lanes: int, job: int) -> (i: int)
+    requires 0 <= job < jobs, 0 < lanes,
+    ensures
+        0 <= i < lanes,
+        boundary(jobs, lanes, i) <= job < boundary(jobs, lanes, i+1),
+        forall|j:int| 0 <= j < lanes &&
+            #[trigger] boundary(jobs,lanes,j) <= job < boundary(jobs,lanes,j+1) ==> i == j,
+{
+    cut_bounds(jobs,lanes,0);
+    cut_bounds(jobs,lanes,lanes);
+    let i = locate(jobs,lanes,job,0);
+    assert forall|j:int| 0 <= j < lanes &&
+            #[trigger] boundary(jobs,lanes,j) <= job < boundary(jobs,lanes,j+1) implies i == j by {
+        if i < j { monotone(jobs,lanes,i+1,j); }
+        if j < i { monotone(jobs,lanes,j+1,i); }
+    }
+    i
+}
+
+proof fn monotone(jobs:int, lanes:int, i:int, j:int)
+    requires jobs >= 0, lanes > 0, 0 <= i <= j <= lanes,
+    ensures boundary(jobs,lanes,i) <= boundary(jobs,lanes,j),
+{
+    assert(jobs/lanes >= 0);
+    vstd::arithmetic::mul::lemma_mul_inequality(i,j,jobs/lanes);
+}
+
+/// Tickets for the first family precede those for the second family.
+/// Return (belongs to first family, local piece, twin).
+pub fn decode(ticket: usize, first: usize, _second: usize) -> (r: (bool, usize, bool))
+    requires ticket < 2*(first+_second),
+    ensures
+        r.0 == (ticket < 2*first),
+        r.0 ==> r.1 < first && row(r.1 as int,r.2) == ticket,
+        !r.0 ==> r.1 < _second && 2*first + row(r.1 as int,r.2) == ticket,
+{
+    let tile = ticket / 2;
+    let twin = ticket % 2 == 1;
+    if tile < first { (true,tile,twin) } else { (false,tile-first,twin) }
+}
+
+pub proof fn inverse(first:int, second:int, family:bool, piece:int, twin:bool)
+    requires first >= 0, second >= 0, 0 <= piece < (if family {first} else {second}),
+    ensures
+        ({
+            let ticket = row(piece,twin) + if family {0int} else {2*first};
+            &&& 0 <= ticket < 2*(first+second)
+            &&& (ticket / 2 < first) == family
+            &&& ticket / 2 == piece + if family {0int} else {first}
+            &&& (ticket % 2 == 1) == twin
+        }),
+{}
+
+}
+
+verus! {
+
+proof fn or_zero(a: u8, b: u8)
+    ensures (a | b == 0u8) == (a == 0u8 && b == 0u8),
+            a | 0u8 == a, 0u8 | a == a, (a ^ b == 0u8) == (a == b),
+{
+    assert((a | b == 0u8) == (a == 0u8 && b == 0u8)) by (bit_vector);
+    assert(a | 0u8 == a) by (bit_vector);
+    assert(0u8 | a == a) by (bit_vector);
+    assert((a ^ b == 0u8) == (a == b)) by (bit_vector);
+}
+
+/// A tile may contribute only to its own path. This lemma and the loop
+/// postcondition cover either order when at most one input is nonzero.
+pub fn combine(dst: &mut [u8], src: &[u8])
+    requires old(dst)@.len() == src@.len(),
+    ensures
+        final(dst)@.len() == src@.len(),
+        forall|i:int| 0 <= i < src@.len() ==>
+            #[trigger] final(dst)@[i] == (old(dst)@[i] | src@[i]),
+        forall|i:int| 0 <= i < src@.len() && src@[i] == 0 ==>
+            #[trigger] final(dst)@[i] == old(dst)@[i],
+        forall|i:int| 0 <= i < src@.len() && old(dst)@[i] == 0 ==>
+            #[trigger] final(dst)@[i] == src@[i],
+{
+    let mut i = 0usize;
+    while i < src.len()
+        invariant
+            i <= src@.len(), dst@.len() == src@.len(), old(dst)@.len() == src@.len(),
+            forall|j:int| 0 <= j < i ==> #[trigger] dst@[j] == (old(dst)@[j] | src@[j]),
+            forall|j:int| 0 <= j < i && src@[j] == 0 ==> #[trigger] dst@[j] == old(dst)@[j],
+            forall|j:int| 0 <= j < i && old(dst)@[j] == 0 ==> #[trigger] dst@[j] == src@[j],
+            forall|j:int| i <= j < src@.len() ==> #[trigger] dst@[j] == old(dst)@[j],
+        decreases src.len() - i,
+    {
+        proof {
+            assert(dst@[i as int] == old(dst)@[i as int]);
+            or_zero(dst@[i as int],src@[i as int]);
+            or_zero(src@[i as int],dst@[i as int]);
+        }
+        dst[i] = dst[i] | src[i];
+        i += 1;
+    }
+}
+
+/// Public lengths may fail early. All bytes of equal-length inputs are read.
+pub fn equal(a: &[u8], b: &[u8]) -> (r: bool)
+    ensures r == (a@ == b@),
+{
+    if a.len() != b.len() { return false; }
+    let mut diff = 0u8;
+    let mut i = 0usize;
+    while i < a.len()
+        invariant
+            i <= a@.len() == b@.len(),
+            (diff == 0) == (forall|j:int| 0 <= j < i ==> a@[j] == b@[j]),
+        decreases a.len() - i,
+    {
+        proof {
+            or_zero(a@[i as int],b@[i as int]);
+            or_zero(diff, a@[i as int] ^ b@[i as int]);
+        }
+        diff = diff | (a[i] ^ b[i]);
+        i += 1;
+    }
+    if diff == 0 { assert(a@ =~= b@); }
+    diff == 0
+}
+
+pub fn all_verified(diffs: &[u8], d: usize) -> (r: bool)
+    ensures r == clean(diffs@, d as int),
+{
+    if d == 0 || d > 22 || diffs.len() != d+1 { return false; }
+    let mut diff = 0u8;
+    let mut i = 0usize;
+    while i < diffs.len()
+        invariant
+            i <= diffs@.len(),
+            (diff == 0) == (forall|j:int| 0 <= j < i ==> diffs@[j] == 0),
+        decreases diffs.len() - i,
+    {
+        proof { or_zero(diff, diffs@[i as int]); }
+        diff = diff | diffs[i];
+        i += 1;
+    }
+    diff == 0
+}
+
+pub struct Gate { state: u8 }
+/// This non-cloneable capability can only be constructed by authorize.
+pub struct Permit<'a> { gate: Gate, snapshot: &'a [u8], diffs: &'a [u8] }
+
+impl Gate {
+    pub closed spec fn position(&self) -> int { self.state as int }
+
+    pub fn start() -> (r: Self)
+        ensures r.position() == 0,
+    { Self { state: 0 } }
+
+    pub fn ready(&self, step: u8) -> (r: bool)
+        ensures r == (self.position() == step && step <= 4),
+    { self.state == step && step <= 4 }
+
+    pub fn advance(self, step: u8, ok: bool) -> (r: Self)
+        requires step <= 3,
+        ensures
+            r.position() == transition(self.position(),step as int,ok),
+            r.position() == step+1 <==> self.position() == step && ok,
+            (!ok || self.position() == 255) ==> r.position() == 255,
+    {
+        Self { state: if self.state == step && ok { step + 1 } else { 255 } }
+    }
+
+    pub fn authorize<'a>(self, rebound: bool, diffs: &'a [u8], d: usize,
+                     stage: &[u8], snapshot: &'a [u8], size: usize) -> (r: Option<Permit<'a>>)
+        ensures
+            r.is_some() == may_publish(self.position(), rebound, diffs@, d as int,
+                                       stage@, snapshot@, size as int),
+            r.is_some() ==> r.unwrap().valid() && r.unwrap().bytes() == stage@ &&
+                              r.unwrap().checks() == diffs@,
+    {
+        let matched = equal(stage,snapshot);
+        let checked = all_verified(diffs,d);
+        if self.state == 4 && rebound && size > 0 && stage.len() == size && matched && checked {
+            Some(Permit { gate: Self { state: 5 }, snapshot, diffs })
+        } else {
+            None
+        }
+    }
+}
+
+impl<'a> Permit<'a> {
+    pub closed spec fn bytes(&self) -> Seq<u8> { self.snapshot@ }
+    pub closed spec fn checks(&self) -> Seq<u8> { self.diffs@ }
+
+    pub fn snapshot(&self) -> (r: &[u8])
+        ensures r@ == self.bytes(),
+    { self.snapshot }
+
+    pub fn diffs(&self) -> (r: &[u8])
+        ensures r@ == self.checks(),
+    { self.diffs }
+
+    pub closed spec fn valid(&self) -> bool { self.gate.state == 5 }
+
+    pub fn finish(self, released: bool, output: &[u8]) -> (r: bool)
+        ensures r == (self.valid() && released && output@ == self.bytes()),
+    {
+        let matched = equal(output, self.snapshot);
+        self.gate.state == 5 && released && matched
+    }
+}
+
+pub proof fn sequence(bind: bool, trees: bool, sign: bool, verify: bool, rebind: bool,
+                      diffs: Seq<u8>, d: int, stage: Seq<u8>, snapshot: Seq<u8>, size: int)
+    ensures
+        ({
+            let a = transition(0,0,bind);
+            let b = transition(a,1,trees);
+            let c = transition(b,2,sign);
+            let e = transition(c,3,verify);
+            may_publish(e,rebind,diffs,d,stage,snapshot,size) ==
+                (bind && trees && sign && verify && rebind && clean(diffs,d) &&
+                 size > 0 && stage.len() == size && stage == snapshot)
+        }),
+{}
+}
+
+verus! {
+pub fn geometry(set: u8) -> (r:(usize,usize,usize,usize,usize,usize))
+    ensures
+        (r.0 as int,r.1 as int,r.2 as int,r.3 as int,r.4 as int,r.5 as int) == standard(set as int),
+        (1 <= set <= 12) == (r.5 != 0),
+        1 <= set <= 12 ==> r.5 == signature(r.0 as int,r.1 as int,r.2 as int,r.3 as int,r.4 as int),
+{
+    if set == 0 || set > 12 { return (0,0,0,0,0,0); }
+    let shape = if set > 6 { set - 6 } else { set };
+    let (n,d,h,a,k):(usize,usize,usize,usize,usize) =
+        match shape {
+            1 => (16,7,9,12,14),
+            2 => (16,22,3,6,33),
+            3 => (24,7,9,14,17),
+            4 => (24,22,3,8,33),
+            5 => (32,8,8,14,22),
+            _ => (32,17,4,9,35),
+        };
+    let size = signature_bytes(n,d,h,a,k);
+    (n,d,h,a,k,size)
+}
+
+/// Tree count, one full tree, WOTS width, complete cache.
+pub fn cache_layout(c:u8,n:usize,leaves:usize) -> (r:(usize,usize,usize,usize))
+    requires c <= 2, 1 <= n <= 32, 1 <= leaves <= 512,
+    ensures
+        r.0 == (if c == 2 { 1+leaves } else { c as int }),
+        r.1 == (2*leaves-1)*n,
+        r.2 == (2*n+3)*n,
+        r.3 == cache_size(c as int,n as int,leaves as int),
+        r.3 <= 17891360,
+{
+    let trees = if c == 2 { 1+leaves } else { c as usize };
+    assert(1 <= (2*leaves-1)*n <= 32736) by (nonlinear_arith)
+        requires 1 <= leaves <= 512, 1 <= n <= 32;
+    let tree = (2*leaves-1)*n;
+    assert((2*n+3)*n <= 2144) by (nonlinear_arith) requires 1 <= n <= 32;
+    let wots = (2*n+3)*n;
+    assert(trees*tree <= 16793568) by (nonlinear_arith)
+        requires trees <= 513, tree <= 32736;
+    assert(leaves*wots <= 1097728) by (nonlinear_arith)
+        requires leaves <= 512, wots <= 2144;
+    assert(leaves * ((2*n+3)*n) == leaves * (2*n+3)*n) by (nonlinear_arith);
+    let bytes = if c == 0 { 0 } else {
+        2*n + trees*tree + if c == 2 { leaves*wots } else { 0 }
+    };
+    if c == 1 { assert(trees == 1); assert(trees*tree == tree) by (nonlinear_arith) requires trees == 1; }
+    if c == 2 { assert(trees*tree == (1+leaves)*((2*leaves-1)*n));
+        assert(leaves*wots == leaves*(2*n+3)*n); }
+    (trees,tree,wots,bytes)
+}
+
+/// A disjoint, in-bounds record range. Used to split the shared job queue.
+pub fn take_records(jobs:usize, groups:usize, group:usize, stride:usize) -> (r:(usize,usize))
+    requires
+        0 < groups, group < groups, 0 < stride, jobs * stride <= usize::MAX,
+    ensures
+        r.0 == boundary(jobs as int,groups as int,group as int),
+        r.0 <= jobs,
+        r.1 == (boundary(jobs as int,groups as int,group+1)-r.0)*stride,
+        r.1 <= (jobs-r.0)*stride,
+{
+    let first = cut(jobs,groups,group);
+    let end = cut(jobs,groups,group+1);
+    proof {
+        vstd::arithmetic::mul::lemma_mul_inequality(end-first,jobs-first,stride as int);
+        vstd::arithmetic::mul::lemma_mul_inequality(jobs-first,jobs as int,stride as int);
+    }
+    (first,(end-first)*stride)
+}
+}

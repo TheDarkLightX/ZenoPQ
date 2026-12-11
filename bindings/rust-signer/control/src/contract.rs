@@ -45,3 +45,24 @@ pub open spec fn may_publish(state: int, rebound: bool, diffs: Seq<u8>, d: int,
         0 < size && stage.len() == size && stage == snapshot
 }
 }
+
+verus! {
+/// Table in the specification is independent of the arithmetic used to
+/// compute actual buffer sizes.
+pub open spec fn standard(set: int) -> (int, int, int, int, int, int) {
+    if set == 1 || set == 7 { (16, 7, 9, 12, 14, 7856) }
+    else if set == 2 || set == 8 { (16, 22, 3, 6, 33, 17088) }
+    else if set == 3 || set == 9 { (24, 7, 9, 14, 17, 16224) }
+    else if set == 4 || set == 10 { (24, 22, 3, 8, 33, 35664) }
+    else if set == 5 || set == 11 { (32, 8, 8, 14, 22, 29792) }
+    else if set == 6 || set == 12 { (32, 17, 4, 9, 35, 49856) }
+    else { (0,0,0,0,0,0) }
+}
+
+pub open spec fn cache_size(c: int, n: int, leaves: int) -> int {
+    let tree = (2*leaves-1)*n;
+    if c == 0 { 0 }
+    else if c == 1 { 2*n+tree }
+    else { 2*n + (1+leaves)*tree + leaves*(2*n+3)*n }
+}
+}
