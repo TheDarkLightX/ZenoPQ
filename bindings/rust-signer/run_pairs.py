@@ -24,6 +24,24 @@ CASES = {
 }
 
 
+TEAM_CASES = {
+    **CASES,
+    "wide-a": [
+        ("192f-8t", 4, 8, 0, 16, 31029831),
+        ("256f-8t", 6, 8, 0, 16, 32046201),
+    ],
+    "wide-b": [
+        ("256f-8t", 6, 8, 0, 16, 41032871),
+        ("192f-8t", 4, 8, 0, 16, 42012559),
+    ],
+    "scaling": [
+        ("fast-2t", 2, 2, 0, 12, 51064103),
+        ("fast-4t", 2, 4, 0, 12, 52023723),
+        ("fast-8t-L2", 2, 8, 2, 12, 53073221),
+    ],
+}
+
+
 def paired_stats(rows, cost):
     before = [cost(pair[0]) for pair in rows]
     after = [cost(pair[1]) for pair in rows]
@@ -56,14 +74,14 @@ def summarize(name, data, rounds, reference="C"):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("binary", type=Path)
-    parser.add_argument("stage", choices=CASES)
+    parser.add_argument("stage", choices=TEAM_CASES)
     parser.add_argument("destination", type=Path)
     parser.add_argument("--offset", type=int, default=0)
     parser.add_argument("--reference", choices=["C", "previous"], default="C")
     options = parser.parse_args()
     with options.destination.open("x", newline="") as stream:
         writer = None
-        for name, setting, threads, cached, rounds, seed in CASES[options.stage]:
+        for name, setting, threads, cached, rounds, seed in TEAM_CASES[options.stage]:
             seed += options.offset
             cores = "0" if threads == 1 else f"0-{threads - 1}"
             args = [str(options.binary.resolve()), *map(str, (setting, threads, cached, rounds, seed))]
@@ -75,7 +93,7 @@ def main():
             assert all((r["set"], r["threads"], r["layers"], r["seed"]) ==
                        (setting, threads, cached, seed + r["round"] * 779) for r in rows)
             if writer is None:
-                writer = csv.DictWriter(stream, ("workload", *rows[0]))
+                writer = csv.DictWriter(stream, ("workload", *rows[0]), lineterminator="\n")
                 writer.writeheader()
             writer.writerows(dict(workload=name, **row) for row in rows)
             stream.flush()

@@ -145,12 +145,66 @@ fn measure(
     }
 }
 
+// Linux process ticks include the worker threads. Read only twice per
+// batch. The caller records getconf CLK_TCK alongside the measurements.
+fn process_ticks() -> u64 {
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+    let (_, fields) = stat.rsplit_once(')').unwrap();
+    fields
+        .split_whitespace()
+        .skip(11)
+        .take(2)
+        .map(|v| v.parse::<u64>().unwrap())
+        .sum()
+}
+
+fn batch(params: Parameters, threads: usize, layers: u8, pairs: usize, seed: u32) {
+    const CALLS: usize = 256;
+    println!("round,order,arm,seed,calls,elapsed_ns,cpu_ticks");
+    for round in 0..pairs {
+        let key = seed + 779 * round as u32;
+        let (pk, sk, requests) = corpus(params, key);
+        let size = params.signature_bytes();
+        for order in 0..2 {
+            let arm = (round + order) % 2;
+            let mut engine = Engine::new(arm, params, &sk, threads, layers).unwrap();
+            let mut signatures = vec![0xa5; size * CALLS];
+            for request in &requests {
+                let out = &mut signatures[..size];
+                assert_eq!(
+                    engine.sign(&request.msg, CONTEXT, request.randomness.as_deref(), out),
+                    Ok(size)
+                );
+                assert_eq!(out, request.signature);
+                assert!(verify_reference(params, &pk, &request.msg, CONTEXT, out));
+            }
+            signatures.fill(0xa5);
+            let cpu = process_ticks();
+            let start = Instant::now();
+            for (i, out) in signatures.chunks_exact_mut(size).enumerate() {
+                let request = &requests[i % REQUESTS];
+                assert_eq!(
+                    engine.sign(&request.msg, CONTEXT, request.randomness.as_deref(), out),
+                    Ok(size)
+                );
+            }
+            let elapsed = start.elapsed().as_nanos();
+            let ticks = process_ticks().checked_sub(cpu).unwrap();
+            for (i, out) in signatures.chunks_exact(size).enumerate() {
+                let request = &requests[i % REQUESTS];
+                assert_eq!(out, request.signature);
+                assert!(verify_reference(params, &pk, &request.msg, CONTEXT, out));
+            }
+            println!("{round},{order},{arm},{key},{CALLS},{elapsed},{ticks}");
+        }
+    }
+}
+
 fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
-    assert_eq!(
-        args.len(),
-        5,
-        "usage: bench SET THREADS CACHED_LAYERS PAIRS FIRST_SEED"
+    assert!(
+        args.len() == 5 || (args.len() == 6 && args[5] == "--batch"),
+        "usage: bench SET THREADS CACHED_LAYERS PAIRS FIRST_SEED [--batch]"
     );
     let set = args[0].parse::<u8>().unwrap();
     let params = Parameters::new(set).unwrap();
@@ -158,6 +212,9 @@ fn main() {
     let layers = args[2].parse::<u8>().unwrap();
     let pairs = args[3].parse::<usize>().unwrap();
     let initial_seed = args[4].parse::<u32>().unwrap();
+    if args.len() == 6 {
+        return batch(params, threads, layers, pairs, initial_seed);
+    }
     println!(
         "round,order,arm,set,threads,layers,seed,heap,setup_ns,first_ns,warm1_ns,warm2_ns,warm3_ns,teardown_ns"
     );

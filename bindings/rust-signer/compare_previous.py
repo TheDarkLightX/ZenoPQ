@@ -4,19 +4,21 @@ Both arms use one copy of the unchanged native ABI and the same control
 library. Only the previous scheduler sources are read from Git history.
 """
 from pathlib import Path
+import argparse
 import json
 import os
 import subprocess
 import tempfile
 
 HERE = Path(__file__).resolve().parent
-BASE = "fb3faa6ba60f4a7a4bccf91639d8f8fdd79a6e6d"
+EARLY = "fb3faa6ba60f4a7a4bccf91639d8f8fdd79a6e6d"
+COMPACT = "3a3017ea7ca292deda9eb080ef34e2ea7fefa119"
 CRATE = "clever-pq-rust-scheduler"
 
 
-def previous(path):
+def previous(base, path):
     return subprocess.check_output(
-        ["git", "show", f"{BASE}:bindings/rust-signer/{path}"], cwd=HERE, text=True
+        ["git", "show", f"{base}:bindings/rust-signer/{path}"], cwd=HERE, text=True
     )
 
 
@@ -27,14 +29,17 @@ def swap(text, old, new):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--compact", action="store_true", help="use 3a3017e instead of fb3faa6")
+    base = COMPACT if parser.parse_args().compact else EARLY
     target = Path(os.environ.get("CARGO_TARGET_DIR", HERE / "target")).resolve()
     with tempfile.TemporaryDirectory(prefix="zenopq-compare-") as tmp:
         project = Path(tmp)
         old = project / "previous"
         (old / "src").mkdir(parents=True)
         for name in ("lib", "layout", "pool", "workspace"):
-            (old / f"src/{name}.rs").write_text(previous(f"src/{name}.rs"))
-        manifest = swap(previous("Cargo.toml"), CRATE, "previous")
+            (old / f"src/{name}.rs").write_text(previous(base, f"src/{name}.rs"))
+        manifest = swap(previous(base, "Cargo.toml"), CRATE, "previous")
         for name in ("native", "control"):
             manifest = swap(manifest, f'path = "{name}"', f'path = {json.dumps(str(HERE / name))}')
         (old / "Cargo.toml").write_text(manifest)

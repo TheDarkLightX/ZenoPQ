@@ -10,9 +10,9 @@ from run_pairs import CASES, summarize
 SOURCE = Path(__file__).parent / "measurements/compact"
 
 
-def read(block, ref, offset, seen):
-    expected = CASES[block]
-    with (SOURCE / f"{ref}-{block}.csv").open() as stream:
+def read(block, ref, offset, seen, source=SOURCE, cases=CASES):
+    expected = cases[block]
+    with (source / f"{ref}-{block}.csv").open() as stream:
         parsed = list(DictReader(stream))
     assert len(parsed) == 2 * sum(n for _, _, _, _, n, _ in expected)
     for name, setting, threads, depth, count, seed in expected:
