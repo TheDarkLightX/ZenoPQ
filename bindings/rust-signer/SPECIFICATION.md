@@ -142,3 +142,21 @@ required. An improvement in setup alone is a setup result. An overall
 speedup requires at least 20% less first-use or warm time in both fresh
 blocks of a named primary workload without a repeated >10% regression on
 the other primary workloads. Keep the experiment opt-in until qualified.
+
+## Optional cache planning, revision 1.1
+
+A caller may provide one public cost profile per depth, derived on the
+same set, worker count, request mix and hardware. Each available profile
+contains nanoseconds for construction through one complete signature
+and for one additional warm signature. Missing measurements make a
+depth ineligible. Do not estimate key lifetime from a key, message or
+signature. Selection is independent of all signer secrets.
+
+For q positive requests and an explicit cache-only byte limit B, minimize
+first(c) + (q−1) × warm(c) over measured c in {0,1,2} with cache_size(c) ≤ B.
+Resolve equal costs to the smaller depth. Return no decision for zero
+requests or no eligible depth. Every u64 input must be handled without
+overflow. The bound excludes keys, workspaces, the pool, allocator and stacks.
+The result is advisory. It must never silently override a requested cache
+depth. The model excludes teardown, drift, queueing, contention and tail
+latency. Optimality refers only to that expression and the supplied costs.

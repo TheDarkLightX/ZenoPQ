@@ -66,3 +66,20 @@ pub open spec fn cache_size(c: int, n: int, leaves: int) -> int {
     else { 2*n + (1+leaves)*tree + leaves*(2*n+3)*n }
 }
 }
+
+verus! {
+pub open spec fn tariff(first:int, warm:int, q:int) -> int {
+    first + (q-1)*warm
+}
+
+pub open spec fn feasible(profile:Option<(u64,u64)>, bytes:int, cap:int, q:int) -> bool {
+    q > 0 && profile.is_some() && bytes <= cap
+}
+
+pub open spec fn price(profile:Option<(u64,u64)>, q:int) -> int {
+    match profile {
+        Some((first,warm)) => tariff(first as int,warm as int,q),
+        None => 0,
+    }
+}
+}
