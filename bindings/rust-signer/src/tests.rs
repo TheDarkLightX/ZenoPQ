@@ -102,7 +102,7 @@ fn constructor_status_matches_for_invalid_keys() {
 
 #[test]
 fn fault_refusal_scrub_and_reuse() {
-    for (set, cached) in [(1, 0), (2, 2), (7, 1), (8, 0)] {
+    for (set, cached) in [(1, 0), (2, 0), (2, 2), (7, 1), (8, 0)] {
         let p = Parameters::new(set).unwrap();
         let (_, sk) = keys(p, 58 + set);
         let mut signer = Signer::new(p, &sk, 8, cached).unwrap();
@@ -616,4 +616,21 @@ fn team_unwind_during_handoff_joins_and_scrubs() {
         signer.sign(b"next", &[], None, &mut output),
         Err(Status::ThreadError)
     );
+}
+
+#[test]
+fn team_eligibility_matches_one_public_configuration() {
+    let mut enabled = Vec::new();
+    for set in 1..=12 {
+        for cached in 0..=2 {
+            let l = Layout::new(Parameters::new(set).unwrap(), cached).unwrap();
+            for workers in 1..=18 {
+                if l.single_scope(workers) {
+                    assert_eq!(l.wots_bytes, 560);
+                    enabled.push((set, cached, workers));
+                }
+            }
+        }
+    }
+    assert_eq!(enabled, [(2, 0, 8)]);
 }

@@ -37,8 +37,8 @@ impl Pool {
         Ok(result)
     }
 
-    pub(crate) fn parallel(&self) -> bool {
-        self.pool.is_some()
+    pub(crate) fn threads(&self) -> usize {
+        self.threads
     }
 
     pub(crate) fn together<R>(&self, help: impl Fn() + Sync, lead: impl FnOnce() -> R) -> R {

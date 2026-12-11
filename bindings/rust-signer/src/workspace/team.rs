@@ -104,7 +104,7 @@ impl Workspace {
         gate: Gate,
         before_verification: impl FnOnce(&mut Self),
     ) -> Option<Gate> {
-        if !gate.ready(1) {
+        if !gate.ready(1) || l.wots_bytes != 35 * 16 {
             return None;
         }
         let plan = Zeroizing::new(self.plan);
@@ -141,7 +141,7 @@ impl Workspace {
         let sign = |dst: &Mutex<&mut Self>, layer: usize| {
             let mut input = Zeroizing::new([0u8; 32]);
             input[..n].copy_from_slice(&dst.lock().unwrap().inputs[layer * n..(layer + 1) * n]);
-            let mut record = Zeroizing::new([0u8; 67 * 32]);
+            let mut record = Zeroizing::new([0u8; 35 * 16]);
             if !k.wots(
                 &plan,
                 layer as u32,

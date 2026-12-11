@@ -57,6 +57,12 @@ impl Layout {
         })
     }
 
+    /// Only this public configuration is eligible for the single-scope
+    /// path. Its WOTS record holds exactly 35 16-byte chains.
+    pub(crate) fn single_scope(self, threads: usize) -> bool {
+        Some(self.params) == Parameters::new(2) && self.cached == 0 && threads == 8
+    }
+
     pub(crate) fn wots_layers(self) -> usize {
         self.layers - usize::from(self.cached == 2)
     }

@@ -127,7 +127,7 @@ impl Signer {
                 )
             };
         let gate = Gate::start().advance(0, bound);
-        let gate = if self.pool.parallel() && l.xh == 2 && l.fa <= 9 {
+        let gate = if l.single_scope(self.pool.threads()) {
             w.run_team(
                 &self.pool,
                 l,
