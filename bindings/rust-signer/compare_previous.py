@@ -1,0 +1,70 @@
+"""Build a paired driver for the preceding Rust signer and ZenoPQ.
+
+Both arms use one copy of the unchanged native ABI and the same control
+library. Only the previous scheduler sources are read from Git history.
+"""
+from pathlib import Path
+import json
+import os
+import subprocess
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+BASE = "fb3faa6ba60f4a7a4bccf91639d8f8fdd79a6e6d"
+CRATE = "clever-pq-rust-scheduler"
+
+
+def previous(path):
+    return subprocess.check_output(
+        ["git", "show", f"{BASE}:bindings/rust-signer/{path}"], cwd=HERE, text=True
+    )
+
+
+def swap(text, old, new):
+    if text.count(old) != 1:
+        raise ValueError(f"expected a single occurrence of {old!r}")
+    return text.replace(old, new)
+
+
+def main():
+    target = Path(os.environ.get("CARGO_TARGET_DIR", HERE / "target")).resolve()
+    with tempfile.TemporaryDirectory(prefix="zenopq-compare-") as tmp:
+        project = Path(tmp)
+        old = project / "previous"
+        (old / "src").mkdir(parents=True)
+        for name in ("lib", "layout", "pool", "workspace"):
+            (old / f"src/{name}.rs").write_text(previous(f"src/{name}.rs"))
+        manifest = swap(previous("Cargo.toml"), CRATE, "previous")
+        for name in ("native", "control"):
+            manifest = swap(manifest, f'path = "{name}"', f'path = {json.dumps(str(HERE / name))}')
+        (old / "Cargo.toml").write_text(manifest)
+        (project / "Cargo.toml").write_text(
+            '[package]\nname="compare-previous"\nversion="0.1.0"\nedition="2024"\npublish=false\n'
+            '[dependencies]\nprevious={path="previous"}\n'
+            f'{CRATE}={{path={json.dumps(str(HERE))}}}\n'
+            f'pq-native={{path={json.dumps(str(HERE / "native"))}}}\n'
+        )
+        lock = (HERE / "Cargo.lock").read_text()
+        record, = [row for row in lock.split("[[package]]") if f'name = "{CRATE}"' in row]
+        lock += "[[package]]" + record.replace(CRATE, "previous")
+        lock += ('[[package]]\nname = "compare-previous"\nversion = "0.1.0"\n'
+                 f'dependencies = ["{CRATE}", "pq-native", "previous"]\n')
+        (project / "Cargo.lock").write_text(lock)
+        driver = (HERE / "src/bin/bench.rs").read_text()
+        for before, after in (
+            ("{Upstream, keygen,", "{keygen,"),
+            ("Upstream(Upstream),", "Upstream(previous::Signer),"),
+            ("Upstream::new(params, key, threads as u32, layers)", "previous::Signer::new(params, key, threads, layers)"),
+            ("fn bytes(&self, params: Parameters, layers: u8)", "fn bytes(&self, _params: Parameters, _layers: u8)"),
+            ("Self::Upstream(_) => Upstream::bytes(params, layers)", "Self::Upstream(signer) => signer.tracked_bytes()"),
+        ):
+            driver = swap(driver, before, after)
+        (project / "src").mkdir()
+        (project / "src/main.rs").write_text(driver)
+        subprocess.run(["cargo", "build", "--release", "--locked", "--offline",
+                        "--target-dir", str(target)], cwd=project, check=True)
+        print(target / "release/compare-previous")
+
+
+if __name__ == "__main__":
+    main()

@@ -33,7 +33,7 @@ def paired_stats(rows, cost):
     return median(before) / 1e6, median(after) / 1e6, median(savings), samples[250], samples[9749]
 
 
-def summarize(name, data, rounds):
+def summarize(name, data, rounds, reference="C"):
     pairs = [{int(row["arm"]): row for row in data if row["round"] == r} for r in range(rounds)]
     assert all(set(pair) == {0, 1} for pair in pairs)
     assert all(pair[0]["order"] == i % 2 and pair[1]["order"] == 1 - i % 2
@@ -46,7 +46,7 @@ def summarize(name, data, rounds):
         "warm": lambda row: median(row[key] for key in ("warm1_ns", "warm2_ns", "warm3_ns")),
         "teardown": lambda row: row["teardown_ns"],
     }
-    print(f"{name}: {rounds} complete pairs; tracked bytes C={pairs[0][0]['heap']} Rust={pairs[0][1]['heap']}", flush=True)
+    print(f"{name}: {rounds} complete pairs; tracked bytes {reference}={pairs[0][0]['heap']} Rust={pairs[0][1]['heap']}", flush=True)
     for key, cost in metrics.items():
         base, rust, gain, low, high = paired_stats(pairs, cost)
         print(f"  {key:13s}  {base:8.3f} -> {rust:8.3f} ms  paired savings {gain:7.2%} "
@@ -58,10 +58,13 @@ def main():
     parser.add_argument("binary", type=Path)
     parser.add_argument("stage", choices=CASES)
     parser.add_argument("destination", type=Path)
+    parser.add_argument("--offset", type=int, default=0)
+    parser.add_argument("--reference", choices=["C", "previous"], default="C")
     options = parser.parse_args()
     with options.destination.open("x", newline="") as stream:
         writer = None
         for name, setting, threads, cached, rounds, seed in CASES[options.stage]:
+            seed += options.offset
             cores = "0" if threads == 1 else f"0-{threads - 1}"
             args = [str(options.binary.resolve()), *map(str, (setting, threads, cached, rounds, seed))]
             response = subprocess.run(["taskset", "-c", cores, *args], check=True,
@@ -76,7 +79,7 @@ def main():
                 writer.writeheader()
             writer.writerows(dict(workload=name, **row) for row in rows)
             stream.flush()
-            summarize(name, rows, rounds)
+            summarize(name, rows, rounds, options.reference)
 
 
 if __name__ == "__main__":

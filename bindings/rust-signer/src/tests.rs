@@ -511,3 +511,82 @@ fn all_worker_counts_sign_fast_parameter_set() {
         }
     }
 }
+
+#[test]
+fn freeze_overwrites_roots_and_refuses_short_buffers() {
+    for size in 0..=128 {
+        let src: Vec<u8> = (0..size).map(|i| (i as u8) ^ 0x55).collect();
+        for len in 0..=128 {
+            let mut buf = vec![0xab; len];
+            assert_eq!(slh_control::freeze(&mut buf, &src), len >= size);
+            if len >= size {
+                assert_eq!(&buf[..size], src);
+                assert!(buf[size..].iter().all(|&x| x == 0));
+            } else {
+                assert_eq!(buf, vec![0xab; len]);
+            }
+            assert_eq!(slh_control::capacity(len, size), len.max(size));
+        }
+    }
+}
+
+#[test]
+fn every_queue_record_is_claimed_once() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    for threads in 1..=18 {
+        let pool = Pool::new(threads).unwrap();
+        for jobs in [0, 1, 2, 7, 8, 17, 18, 35, 144, 161, 768, 1040] {
+            let mut v = vec![0usize; jobs * 3];
+            let calls = AtomicUsize::new(0);
+            assert!(pool.ranges(&mut v, 3, |i, r| {
+                calls.fetch_add(1, Ordering::Relaxed);
+                assert_eq!(r, [0, 0, 0]);
+                r.fill(i + 1);
+                true
+            }));
+            assert_eq!(calls.load(Ordering::Relaxed), jobs);
+            assert!(v.chunks_exact(3).enumerate().all(|(i, r)| r == [i + 1; 3]));
+            if jobs > 0 {
+                assert!(!pool.ranges(&mut v, 3, |i, _| i != jobs / 2));
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "long differential run over every set, cache depth and worker count"]
+fn all_648_signing_schedules_match() {
+    let mut count = 0;
+    for set in 1..=12 {
+        let p = Parameters::new(set).unwrap();
+        let (pk, sk) = keys(p, 170 + set);
+        let size = p.signature_bytes();
+        let ctx = [set, 0xff, 0];
+        let rand = vec![46 + set; p.geometry().n];
+        let msg = b"ZenoPQ cross-schedule consistency";
+        let mut signatures = [vec![0; size], vec![0; size]];
+        for (i, rng) in [None, Some(rand.as_slice())].into_iter().enumerate() {
+            assert!(sign_reference(p, &sk, msg, &ctx, rng, &mut signatures[i]));
+            assert!(verify_reference(p, &pk, msg, &ctx, &signatures[i]));
+        }
+        for depth in 0..=2 {
+            let mut live = Signer::new(p, &sk, 8, depth).unwrap();
+            // Only the pool changes. A compact workspace has no per-worker
+            // offsets. This deliberately exercises prepared key reuse.
+            for threads in 1..=18 {
+                live.pool = Pool::new(threads).unwrap();
+                let mode = (threads + usize::from(depth) + usize::from(set)) % 2;
+                let rng = (mode == 1).then_some(rand.as_slice());
+                let mut out = vec![0xfa; size + 1];
+                assert_eq!(live.sign(msg, &ctx, rng, &mut out), Ok(size));
+                assert_eq!(out[size], 0xfa);
+                assert_eq!(&out[..size], &signatures[mode]);
+                assert!(verify_reference(p, &pk, msg, &ctx, &out[..size]));
+                assert!(live.work.lock().unwrap().scrubbed());
+                count += 1;
+            }
+        }
+        eprintln!("set {set} matched 54 signing schedules");
+    }
+    assert_eq!(count, 648);
+}
