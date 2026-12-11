@@ -1,3 +1,16 @@
+# clever-pq-verus
+
+This experimental fork adds an [opt-in Rust SLH-DSA signer](bindings/rust-signer/README.md)
+with a [specification](bindings/rust-signer/SPECIFICATION.md),
+[Verus-checked control functions](bindings/rust-signer/control/src/lib.rs) and
+[paired measurements](bindings/rust-signer/RESULTS.md).
+The existing Clever kernels and upstream language bindings are unchanged.
+The Verus proof covers the control functions. The thread runtime and foreign
+calls remain outside that proof. This signer is research software.
+
+The original [clever-pq](https://github.com/cleverlang/clever-pq) description,
+installation commands and benchmark claims follow. They refer to upstream.
+
 # clever-pq
 
 Fast, formally verified **ML-KEM**, **ML-DSA** and **SLH-DSA** (FIPS 203 / 204 / 205) written in Clever, shipped as one zero-dependency C file plus prebuilt WebAssembly for 11 languages.

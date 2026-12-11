@@ -2,3 +2,4 @@
 /control/target/
 /control/Cargo.lock
 /evidence/
+/__pycache__/
