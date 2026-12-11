@@ -272,3 +272,29 @@ fn initialize_cache(pool: &Pool, l: Layout, sk: &[u8], cache: &mut [u8]) -> bool
         kernel.cache_job(l.cached, 1, entry as u32, &nodes[..2 * n], row)
     })
 }
+
+/// Public measurement for one cache depth. Use representative workloads
+/// from the same machine and parameter set for every available depth.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Profile {
+    /// Construction and first complete signature, in nanoseconds.
+    pub first_ns: u64,
+    /// Incremental cost of another signature, in nanoseconds.
+    pub warm_ns: u64,
+}
+
+/// Recommend a cache depth for the supplied number of signatures and
+/// cache-only byte budget. The caller opts in by passing the returned depth
+/// to Signer::new. No decision is returned if none of the measured profiles
+/// fits, or if requests is zero. Ties favor the shallower cache.
+pub fn plan_cache(
+    params: Parameters,
+    requests: u64,
+    cache_budget: usize,
+    profiles: [Option<Profile>; 3],
+) -> Option<u8> {
+    let [p0, p1, p2] = profiles.map(|p| p.map(|v| (v.first_ns, v.warm_ns)));
+    let one = Layout::new(params, 1).ok()?.cache_bytes;
+    let two = Layout::new(params, 2).ok()?.cache_bytes;
+    slh_control::plan(requests, cache_budget, one, two, p0, p1, p2)
+}

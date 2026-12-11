@@ -381,3 +381,65 @@ fn release_requires_every_check() {
     let permit = gate.authorize(true, &[0; 8], 7, &[1], &[1], 1).unwrap();
     assert!(!permit.finish(true, &[0]));
 }
+
+#[test]
+fn cache_selection_matches_literal_minimum() {
+    let costs = [
+        None,
+        Some(Profile {
+            first_ns: 0,
+            warm_ns: 0,
+        }),
+        Some(Profile {
+            first_ns: 5,
+            warm_ns: 4,
+        }),
+        Some(Profile {
+            first_ns: 9,
+            warm_ns: 2,
+        }),
+        Some(Profile {
+            first_ns: u64::MAX,
+            warm_ns: u64::MAX,
+        }),
+    ];
+    let mut cases = 0usize;
+    for set in 1..=12 {
+        let p = Parameters::new(set).unwrap();
+        let g = p.geometry();
+        let leaves = 1 << g.xmss_height;
+        let table = g.n * (2 * leaves - 1);
+        let one = 2 * g.n + table;
+        let two = one + leaves * (table + g.n * (2 * g.n + 3));
+        for budget in [0, one - 1, one, two - 1, two, usize::MAX] {
+            for requests in [0u64, 1, 2, 3, 4, u64::MAX] {
+                for a in costs {
+                    for b in costs {
+                        for c in costs {
+                            let profiles = [a, b, c];
+                            let expected = [0, one, two]
+                                .into_iter()
+                                .zip(profiles)
+                                .enumerate()
+                                .filter(|(_, (bytes, _))| requests > 0 && *bytes <= budget)
+                                .filter_map(|(i, (_, cost))| {
+                                    cost.map(|x| {
+                                        (
+                                            u128::from(x.first_ns)
+                                                + u128::from(requests - 1) * u128::from(x.warm_ns),
+                                            i as u8,
+                                        )
+                                    })
+                                })
+                                .min()
+                                .map(|(_, depth)| depth);
+                            assert_eq!(plan_cache(p, requests, budget, profiles), expected);
+                            cases += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(cases, 54_000);
+}

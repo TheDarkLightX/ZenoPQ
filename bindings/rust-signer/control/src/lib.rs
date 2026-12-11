@@ -380,3 +380,49 @@ pub fn take_records(jobs:usize, groups:usize, group:usize, stride:usize) -> (r:(
     (first,(end-first)*stride)
 }
 }
+
+verus! {
+fn score(p:Option<(u64,u64)>,bytes:usize,cap:usize,q:u64) -> (s:u128)
+    ensures
+        feasible(p,bytes as int,cap as int,q as int) == (s < u128::MAX),
+        s < u128::MAX ==> s == price(p,q as int),
+{
+    if bytes > cap || q == 0 { return u128::MAX; }
+    match p {
+        None => u128::MAX,
+        Some((first,warm)) => {
+            assert(0 <= (q-1)*warm <= 18446744073709551614int * 18446744073709551615int)
+                by (nonlinear_arith) requires 1 <= q <= u64::MAX, 0 <= warm <= u64::MAX;
+            (first as u128) + ((q-1) as u128)*(warm as u128)
+        },
+    }
+}
+
+/// Overflow-free minimum for three optional profiles. Missing measurements
+/// cannot win, and the sentinel is strictly beyond every feasible price.
+pub fn plan(q:u64, cap:usize, bytes1:usize, bytes2:usize, p0:Option<(u64,u64)>,
+            p1:Option<(u64,u64)>, p2:Option<(u64,u64)>) -> (choice:Option<u8>)
+    ensures
+        ({
+            let a = feasible(p0,0,cap as int,q as int);
+            let b = feasible(p1,bytes1 as int,cap as int,q as int);
+            let c = feasible(p2,bytes2 as int,cap as int,q as int);
+            let x = price(p0,q as int);
+            let y = price(p1,q as int);
+            let z = price(p2,q as int);
+            &&& choice.is_some() == (a || b || c)
+            &&& (choice == Some(0u8)) == (a && (!b || x <= y) && (!c || x <= z))
+            &&& (choice == Some(1u8)) == (b && (!a || y < x) && (!c || y <= z))
+            &&& (choice == Some(2u8)) == (c && (!a || z < x) && (!b || z < y))
+            &&& (choice.is_some() ==> choice.unwrap() <= 2)
+        }),
+{
+    let x = score(p0,0,cap,q);
+    let y = score(p1,bytes1,cap,q);
+    let z = score(p2,bytes2,cap,q);
+    if x <= y && x <= z {
+        if x == u128::MAX { None } else { Some(0) }
+    } else if y <= z { Some(1) }
+    else { Some(2) }
+}
+}
