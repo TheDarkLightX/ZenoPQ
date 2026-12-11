@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[features]
+# Only affects set 2, eight threads and no cache. Disabled by default.
+single-scope = []
+
 [dependencies]
 pq-native = { path = "native" }
 rayon = "1.11"

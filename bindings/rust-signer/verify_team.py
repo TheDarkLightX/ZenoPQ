@@ -12,14 +12,14 @@ from verify_measurements import read
 HERE = Path(__file__).parent
 
 
-def batches(directory, ref, offset, seen):
+def batches(directory, ref, offset, seen, count=12):
     hz = int((directory / "hz").read_text())
     assert hz > 0
     with (directory / f"{ref}-batch.csv").open() as stream:
         rows = [{k: int(v) for k, v in row.items()} for row in DictReader(stream)]
     keyed = {(r["round"], r["arm"]): r for r in rows}
-    assert len(rows) == len(keyed) == 24
-    assert set(keyed) == set(product(range(12), (0, 1)))
+    assert len(rows) == len(keyed) == 2 * count
+    assert set(keyed) == set(product(range(count), (0, 1)))
     for (j, arm), row in keyed.items():
         assert row["seed"] == offset + 61030413 + 779 * j
         assert row["order"] == (j + arm) % 2
@@ -27,7 +27,7 @@ def batches(directory, ref, offset, seen):
         if arm == 0:
             assert row["seed"] not in seen
             seen.add(row["seed"])
-    pairs = [(keyed[j, 0], keyed[j, 1]) for j in range(12)]
+    pairs = [(keyed[j, 0], keyed[j, 1]) for j in range(count)]
     for name, cost in (
         ("wall", lambda r: r["elapsed_ns"] / r["calls"]),
         ("CPU", lambda r: 1e9 * r["cpu_ticks"] / hz / r["calls"]),

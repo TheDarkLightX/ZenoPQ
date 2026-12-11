@@ -27,7 +27,13 @@ WRAPPER
 chmod +x "$build/cc"
 export CARGO_TARGET_DIR="$build/target" CC="$build/cc" PQ_CLEVER_OBJECT="$build/clever.o"
 export RUSTFLAGS="-C link-arg=-lasan -C link-arg=-lubsan"
-cargo test --release --locked --lib --no-run --message-format=json > "$build/tests.jsonl"
+features=()
+case "${2:-}" in
+  "") ;;
+  single-scope) features=(--features single-scope) ;;
+  *) echo "unknown feature" >&2; exit 2 ;;
+esac
+cargo test --release --locked --lib "${features[@]}" --no-run --message-format=json > "$build/tests.jsonl"
 exe=$(python3 -c 'import json,sys
 [test] = [x["executable"] for x in map(json.loads,sys.stdin)
           if x.get("executable") and x.get("profile",{}).get("test")]

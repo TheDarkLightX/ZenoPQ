@@ -31,7 +31,11 @@ def swap(text, old, new):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--compact", action="store_true", help="use 3a3017e instead of fb3faa6")
-    base = COMPACT if parser.parse_args().compact else EARLY
+    parser.add_argument("--single-scope", action="store_true",
+                        help="enable the experimental path and compare with 3a3017e")
+    options = parser.parse_args()
+    base = COMPACT if options.compact or options.single_scope else EARLY
+    features = ["--features", f"{CRATE}/single-scope"] if options.single_scope else []
     target = Path(os.environ.get("CARGO_TARGET_DIR", HERE / "target")).resolve()
     with tempfile.TemporaryDirectory(prefix="zenopq-compare-") as tmp:
         project = Path(tmp)
@@ -67,7 +71,7 @@ def main():
         (project / "src").mkdir()
         (project / "src/main.rs").write_text(driver)
         subprocess.run(["cargo", "build", "--release", "--locked", "--offline",
-                        "--target-dir", str(target)], cwd=project, check=True)
+                        "--target-dir", str(target), *features], cwd=project, check=True)
         print(target / "release/compare-previous")
 
 

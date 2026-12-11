@@ -632,5 +632,9 @@ fn team_eligibility_matches_one_public_configuration() {
             }
         }
     }
-    assert_eq!(enabled, [(2, 0, 8)]);
+    if cfg!(feature = "single-scope") {
+        assert_eq!(enabled, [(2, 0, 8)]);
+    } else {
+        assert!(enabled.is_empty());
+    }
 }
