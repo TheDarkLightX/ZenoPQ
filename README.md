@@ -1,15 +1,28 @@
-# clever-pq-verus
+# ZenoPQ
 
-This experimental fork adds an [opt-in Rust SLH-DSA signer](bindings/rust-signer/README.md)
-with a [specification](bindings/rust-signer/SPECIFICATION.md),
-[Verus-checked control functions](bindings/rust-signer/control/src/lib.rs) and
-[paired measurements](bindings/rust-signer/RESULTS.md).
-The existing Clever kernels and upstream language bindings are unchanged.
-The Verus proof covers the control functions. The thread runtime and foreign
-calls remain outside that proof. This signer is research software.
+ZenoPQ is an independent research fork of [cleverlang/clever-pq](https://github.com/cleverlang/clever-pq).
+We are building a safe Rust scheduler for the SLH-DSA signer and checking its
+control logic with Verus. The cryptographic kernels still come from Clever.
+The Rust signer is experimental and opt-in. The existing language bindings
+remain unchanged.
 
-The original [clever-pq](https://github.com/cleverlang/clever-pq) description,
-installation commands and benchmark claims follow. They refer to upstream.
+- [Rust signer and build instructions](bindings/rust-signer/README.md)
+- [Specification and acceptance criteria](bindings/rust-signer/SPECIFICATION.md)
+- [Verified control code](bindings/rust-signer/control/src/lib.rs)
+- [Paired results against the upstream C signer](bindings/rust-signer/RESULTS.md)
+
+The proof covers the control functions. Native calls, the thread runtime,
+cryptographic correctness and machine-level timing remain outside it.
+
+ZenoPQ contributors modified this README and added the Rust signer under
+`bindings/rust-signer`. The original code is copyright 2026 betterclever.
+See [LICENSE](LICENSE) and [NOTICE](NOTICE) for attribution and terms.
+ZenoPQ has no affiliation with the upstream developers.
+
+## Original upstream README
+
+The following installation instructions, package names and measurements
+describe the original project. They do not measure ZenoPQ.
 
 # clever-pq
 

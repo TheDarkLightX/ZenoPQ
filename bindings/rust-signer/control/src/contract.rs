@@ -83,3 +83,17 @@ pub open spec fn price(profile:Option<(u64,u64)>, q:int) -> int {
     }
 }
 }
+
+verus! {
+/// Root storage and snapshot have disjoint lifetimes. The live candidate
+/// always has its own allocation.
+pub open spec fn fits(capacity: int, roots: int, signature: int) -> bool {
+    capacity >= roots && capacity >= signature
+}
+
+pub open spec fn image(bytes: Seq<u8>, candidate: Seq<u8>) -> bool {
+    bytes.len() >= candidate.len() &&
+    (forall |i:int| 0 <= i < candidate.len() ==> #[trigger] bytes[i] == candidate[i]) &&
+    (forall |i:int| candidate.len() <= i < bytes.len() ==> #[trigger] bytes[i] == 0)
+}
+}

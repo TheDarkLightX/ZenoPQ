@@ -160,3 +160,47 @@ overflow. The bound excludes keys, workspaces, the pool, allocator and stacks.
 The result is advisory. It must never silently override a requested cache
 depth. The model excludes teardown, drift, queueing, contention and tail
 latency. Optimality refers only to that expression and the supplied costs.
+
+## Revision 1.2. Reusing storage after tree reduction
+
+The following additional requirements apply to a compact workspace. All
+earlier admission, release, erasure and conformance requirements still apply.
+The incumbent is the Rust signer at fb3faa6. The upstream baseline is cf5b35d.
+
+For n-byte roots, let F be the number of FORS pieces, X the number of fresh
+XMSS pieces, R = 2n(F+X) and S the signature length. Reserve one private
+region of exactly max(R,S) initialized bytes, separate from the S-byte
+candidate. During construction and tree evaluation this region holds roots.
+During verification and release it holds a complete independent snapshot.
+
+1. Issue one exclusive n-byte output per ticket. Family order is public.
+   Primary and twin remain distinct kernel calls. Within a family their
+   rows are consecutive and in the original reduction order. No family
+   reads the other family's rows. The top-key check may use the prefix
+   of this region while no request exists.
+2. Each tile has a fresh zeroed private path. Incorporate every successful
+   primary path by bytewise OR exactly once. Never incorporate a twin path.
+   Synchronize shared writes, even for all-zero contributions. Do not branch
+   on secret path data or choose a queue size using the message or key.
+3. On failure, refuse publication and scrub. On success, join all writers
+   and finish every reduction before changing the region's role. Rebinding
+   requires a full copy of the candidate. Only the first S bytes may enter
+   verification and publication. Clear any excess root storage. Clear the
+   entire allocation at epoch exit, including after a failure or unwind.
+4. Every earlier check must still run on the required data. Never reuse the
+   live candidate as its own comparison value. Caller output cannot double
+   as scratch. Explicitly exercise R less than, equal to and greater than S
+   using bounded tests where no standard set realizes a boundary.
+
+The minimum for a single fixed region that must fit R and S in disjoint
+phases is max(R,S). This counts retained payload only. It excludes allocator
+metadata, worker stacks, execution time and other signer storage. The model
+does not establish a global memory or speed optimum.
+
+Measure the new path against both baselines on separate keys from tuning.
+Keep identical inputs, thread counts, modes and cache depth within each pair.
+Report retained bytes, first use and warm time separately. Adopt the compact
+path for memory if it saves at least 20% of the tracked Rust signer bytes
+in both uncached eight-thread primary workloads and has no repeated warm
+regression above 10% against fb3faa6 on a primary workload. Otherwise keep
+it experimental and selectable. The original speed threshold against C stands.

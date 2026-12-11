@@ -1,4 +1,4 @@
-# Experimental Rust SLH-DSA signer
+# ZenoPQ experimental Rust SLH-DSA signer
 
 The [specification](SPECIFICATION.md) describes the external pure signing API,
 job dependencies, cache format, faults, memory ownership and publication rule.
