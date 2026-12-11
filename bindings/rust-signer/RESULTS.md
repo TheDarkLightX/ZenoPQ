@@ -1,4 +1,87 @@
-# Signer qualification
+# ZenoPQ compact signer qualification
+
+The compact design passed the [memory criterion](SPECIFICATION.md) and is
+used inside the experimental Rust signer. The original C binding remains
+the default. The speed criterion against C failed.
+
+## Retained memory
+
+The Rust payload counter includes the key, cache and workspace. It excludes
+thread stacks, pool internals, allocator overhead and temporaries. It cannot
+be interpreted as peak resident memory. The new per-tile temporary path
+uses up to 352 stack bytes per active job.
+
+| Eight threads | Previous Rust bytes | ZenoPQ bytes | Saved |
+|---|---:|---:|---:|
+| SHA2-128f, no cache | 47,551 | 34,887 | 26.63% |
+| SHA2-128s, no cache | 48,368 | 16,168 | 66.57% |
+| SHA2-128s, one layer | 62,464 | 32,568 | 47.86% |
+
+The savings come from direct root placement, removal of per-shard buffers
+and reuse of root storage for the verified snapshot. The candidate and
+snapshot are still disjoint. In 126 of the 648 scheduling configurations
+the roots require more space than a signature. A signature-sized region
+alone would be insufficient.
+
+## Time to sign
+
+Each entry gives the median paired percentage of time saved by ZenoPQ
+on two fresh blocks A / B. Positive means faster. Negative means slower.
+First use includes construction. Warm time is the median of three calls per
+key. The two reference comparisons use disjoint keys. Each block contains
+16 pairs per primary case. Controls contain 12 pairs each.
+
+| Eight threads | First use vs previous Rust | Warm vs previous Rust | First use vs C | Warm vs C |
+|---|---:|---:|---:|---:|
+| SHA2-128f, no cache | −2.46 / +3.49 | +4.90 / +6.74 | −8.31 / −10.14 | −31.87 / −19.71 |
+| SHA2-128s, no cache | +7.17 / +9.33 | +7.44 / +3.64 | +19.98 / +24.20 | −4.03 / −3.79 |
+| SHA2-128s, one layer | +5.05 / −3.08 | +5.72 / −0.67 | −9.94 / +9.83 | +5.58 / −1.39 |
+
+The paired bootstrap intervals for every warm comparison against prior
+Rust span zero. The same is true for first-use SHA2-128s against C. The
+first block's 19.98% also falls short of the 20% target before rounding.
+Uncached SHA2-128s setup alone saved 50.47% and 47.36% against C. Both
+setup intervals exclude zero. Warm SHA2-128f still trails C on this host.
+The single-thread SHA2-128f control took 2.18% longer than previous Rust
+and saved 1.50% against C. Four-thread SHAKE-128f at depth two saved 0.59%
+and 0.11% respectively. These control intervals span zero.
+
+[Raw pairs](measurements/compact) and [replay](verify_measurements.py)
+cover all 240 pairs, including controls, setup and destruction. The
+[protocol](BENCHMARK.md) describes tuning, hardware, baselines and limitations.
+
+## Verification and tests
+
+- Verus 0.2026.12.06.d8ac11a checked 55 obligations with zero errors and
+  cheating disabled. It rejected omission of the snapshot comparison and
+  a nonzero residual byte. [The checked code](control/src/lib.rs) supplies
+  executable controls linked by the Rust signer.
+- Lean 4.30.0 checked six [model theorems](proofs/Workspace.lean).
+  Kernel replay checked 14 declarations with no new axioms. The capacity
+  minimum assumes all roots must coexist and a second independent copy is
+  required during verification. Changing those requirements changes the bound.
+- All 16 Rust tests passed. They covered all 648 layouts and 648 actual
+  signing configurations, 168 external pure NIST signing vectors across
+  all 12 sets, 36 cache images totaling 53,573,952 bytes and 72 additional
+  reference comparisons in both signing modes. The pool was replaced for
+  the 648-case sweep. It does not test every possible thread interleaving.
+- The freeze routine passed 16,641 combinations of source and buffer length.
+  Tests also checked refusal, wiping, contention, poisoning, key validation,
+  cache planning, queue coverage and the original fault controls.
+- The unchanged native suites passed 2,784 SLH-DSA, 1,085 ML-KEM/ML-DSA
+  and 13,000 prepared-key assertions, plus the native fault fixture.
+  Eight targeted tests and the fault fixture passed with ASan/UBSan on the
+  C bridge and C scheduler. Leak detection was disabled. Rust and the
+  generated kernels were outside the sanitizer instrumentation.
+
+These results apply to one x86-64 Linux VM. See the
+[verification boundary](README.md#scope-of-verification). There is no
+end-to-end proof of cryptographic equivalence, side-channel protection,
+machine-level erasure or complete concurrent execution.
+
+---
+
+# Previous Rust signer at fb3faa6
 
 The checked signer remains experimental. The clearest speedup was for key
 validation on an uncached eight-thread SHA2-128s constructor. Neither first use

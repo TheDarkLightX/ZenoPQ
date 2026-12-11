@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run Verus on exactly the library linked by Cargo, plus a negative control.
+# Run Verus on the library linked by Cargo and check both negative controls.
 set -euo pipefail
 cd "$(dirname "$0")"
 checker=${VERUS:-verus}

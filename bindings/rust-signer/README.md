@@ -9,15 +9,16 @@ the upstream implementation. This crate is unpublished and unaudited.
 
 Verus checks [the executable control core](control/src/lib.rs) against
 [the mathematical predicates](control/src/contract.rs). Cargo links that
-same source. A negative control deliberately removes the snapshot check and
-requires Verus to reject the weakened implementation at the publication
-postcondition.
+same source. The proof script requires rejection of two deliberately
+incorrect variants. One skips snapshot comparison. The other leaves a
+nonzero byte past the end of a snapshot.
 
 | Property | Evidence | Boundary |
 |---|---|---|
 | Key shape, context, randomness, capacity and allowed prefix | Verus plus status and sentinel tests | Caller supplies randomness. Rust borrows enforce disjointness. |
 | Parameter table, signature and cache lengths | Verus over integer arithmetic and machine bounds | The wrapper selects the set and supplies leaf counts. |
-| Unique range ownership, balanced cuts, nonoverlap of successive splits and ticket inversion | Verus plus 648 exhaustive set/depth/thread layouts | The queue mutex, Rayon scheduling and kernel writes are trusted. |
+| Job claims, ticket inversion and root offsets | Verus checks the cursor step, decoding, inverse and family lengths. All 648 layouts and real signing configurations were tested. | The mutex, scoped joins, slice handoff and native writes are trusted. |
+| Capacity and snapshot | Verus checks the minimum common capacity, prefix copy, cleared tail and short-buffer refusal. [Lean](proofs/Workspace.lean) checks the model independently. | The Rust shell determines phase lifetimes and supplies the lengths. |
 | Bytewise merge | Verus proves OR and zero identity for both inputs | The upstream packed-tree ABI supplies a single contributing path. |
 | Phase order, refusal, exact slot count, every byte zero, candidate equality | Verus over the state transitions and actual comparison loops | Native success bits and the shell's calls of these transitions are assumed truthful. |
 | Signature release | A move-only permit borrows the approved bytes through native release. Verus checks the final equality decision. | Native release, the zeroing guard and the ABI are tested separately. |
@@ -32,13 +33,19 @@ Run the published bindings for applications that need the upstream API.
 
 ## Design
 
-Workers and the caller claim disjoint ranges from a short-lived queue.
-They run the kernels outside its mutex. A ticket determines the tree family,
-tile and primary or twin role without a heap record per job. Tree roots and
-paths stay private until the phase joins. A second phase writes WOTS records.
-The verification phase reads an immutable copy of the entire candidate.
-The original must still equal that copy after verification. Publication uses
-the copy and the exact verification evidence borrowed by the permit.
+Workers and the caller take one ticket at a time. Each ticket owns one
+n-byte root row in reduction order. Hashing occurs outside the queue mutex.
+Each worker uses a temporary zero-initialized path on its stack. A second
+mutex protects the bytewise OR of each primary path into the candidate.
+Twin jobs only contribute roots. All writers join before reduction.
+
+Every request keeps its own candidate and a second region large enough for
+either all root pairs or a full signature. The constructor may also use the
+second region before accepting a key. After the last reduction and WOTS
+signing, the checked freeze loop overwrites the roots with the candidate
+and clears excess space. Readers verify the frozen prefix. The release
+permit borrows exactly that prefix and its checks. If the original changed,
+the permit cannot be issued. The epoch guard wipes both regions on exit.
 
 At cache depth zero with at least eight threads and eight XMSS parts, the
 constructor validates the key using independent top-tree tiles and both
@@ -69,6 +76,22 @@ cargo test --release --locked --lib -- --test-threads=1
 cargo build --release --locked --bin bench
 ```
 
+For the standalone memory model use Lean 4.30.0, pinned in
+`proofs/lean-toolchain`. With that version installed, run the following.
+
+```sh
+(cd proofs && lean Workspace.lean)
+python3 verify_measurements.py
+```
+
+The long scheduling test runs one real signature for each set, cache
+depth and worker count. It reuses the prepared key, replaces the thread
+pool between calls and alternates deterministic and hedged inputs.
+
+```sh
+cargo test --release --locked --lib -- --ignored all_648_signing_schedules_match
+```
+
 To run all external pure signing vectors, check out the
 [vector source](https://github.com/gakonst/fastslhdsa/tree/12003f01c43f0cac9bc1a644b477d8da9a3cc650/vectors/acvp)
 and set FASTSLHDSA to its root. The test requires 14 applicable cases for
@@ -87,12 +110,5 @@ Use `./sanitize.sh full` to include the generated kernel file. On a traced
 host, LeakSanitizer may be unavailable. The recorded bridge run used
 `ASAN_OPTIONS=detect_leaks=0` and makes no leak-detection claim.
 
-[Measurement plan](BENCHMARK.md) and [results](RESULTS.md) cover the paired
-benchmark. The commands assume CPU IDs 0 through 7 are available.
-
-```sh
-mkdir -p evidence
-python3 run_pairs.py target/release/bench fresh-a evidence/fresh-a.csv
-python3 run_pairs.py target/release/bench fresh-b evidence/fresh-b.csv
-python3 run_pairs.py target/release/bench controls evidence/controls.csv
-```
+See [measurement protocol](BENCHMARK.md) and [qualification results](RESULTS.md)
+for the live comparison against upstream and the preceding Rust signer.
