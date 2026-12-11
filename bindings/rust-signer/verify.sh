@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run Verus on the library linked by Cargo and check both negative controls.
+# Run Verus on the library linked by Cargo and check negative controls.
 set -euo pipefail
 cd "$(dirname "$0")"
 checker=${VERUS:-verus}
@@ -34,3 +34,17 @@ fi
 grep -E 'invariant not satisfied|postcondition not satisfied' "$tmp/log"
 grep -F 'dst@[j] == 0u8' "$tmp/log"
 echo 'PASS Verus rejected a nonzero residual byte'
+
+# Claims alone must not permit a phase change.
+sed 's/claims == jobs && writes == jobs/claims == jobs/' control/src/lib.rs > "$tmp/lib.rs"
+if cmp -s control/src/lib.rs "$tmp/lib.rs"; then
+  echo 'completion mutation site missing' >&2
+  exit 1
+fi
+if "$checker" --crate-type=lib --no-cheating "$tmp/lib.rs" >"$tmp/log" 2>&1; then
+  echo 'unexpected acceptance of a missing completion count' >&2
+  exit 1
+fi
+grep -F 'postcondition not satisfied' "$tmp/log"
+grep -F 'complete(claims' "$tmp/log"
+echo 'PASS Verus rejected a missing write count'

@@ -1,3 +1,4 @@
+mod team;
 use crate::{Layout, Pool, Status};
 use pq_native::{DIGEST_BYTES, Kernel, PLAN_BYTES, wipe_buffer};
 use std::{
@@ -218,6 +219,13 @@ impl Workspace {
                 return false;
             }
         }
+        self.reduce(l, k, cache, forest)
+    }
+
+    fn reduce(&mut self, l: Layout, k: Kernel<'_>, cache: &[u8], forest: Forest) -> bool {
+        let n = l.n;
+        let plan = &self.plan;
+        let roots = &mut self.sealed[..forest.bytes];
         let (fors, xmss) = forest.families(roots);
         let mut pair = Zeroizing::new([0u8; 64]);
         for tree in 0..l.fors_trees {

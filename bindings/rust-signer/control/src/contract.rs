@@ -97,3 +97,9 @@ pub open spec fn image(bytes: Seq<u8>, candidate: Seq<u8>) -> bool {
     (forall |i:int| candidate.len() <= i < bytes.len() ==> #[trigger] bytes[i] == 0)
 }
 }
+
+verus! {
+pub open spec fn complete(claims: int, writes: int, required: int, failed: bool) -> bool {
+    !failed && claims == required && writes == required
+}
+}

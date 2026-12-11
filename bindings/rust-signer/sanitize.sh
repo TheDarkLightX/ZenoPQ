@@ -36,4 +36,4 @@ LD_PRELOAD="$(gcc -print-file-name=libasan.so)" "$exe" --test-threads=1 \
   api_boundary_and_busy context_boundary_empty_messages_and_recovery \
   fault_refusal_scrub_and_reuse parallel_top_check_matches_keygen \
   release_requires_every_check unwinding_scrubs_workspace_and_poison_refuses_reuse \
-  every_queue_record_is_claimed_once freeze_overwrites_roots_and_refuses_short_buffers
+  every_queue_record_is_claimed_once freeze_overwrites_roots_and_refuses_short_buffers team_

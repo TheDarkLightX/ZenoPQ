@@ -590,3 +590,30 @@ fn all_648_signing_schedules_match() {
     }
     assert_eq!(count, 648);
 }
+
+#[test]
+fn team_unwind_during_handoff_joins_and_scrubs() {
+    let p = Parameters::new(2).unwrap();
+    let (_, sk) = keys(p, 73);
+    let signer = Signer::new(p, &sk, 8, 0).unwrap();
+    let size = p.signature_bytes();
+    let mut output = vec![0x83; size + 1];
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = signer.sign_with(
+            b"handoff",
+            &[],
+            None,
+            &mut output,
+            |_| panic!("interrupt before freeze"),
+            |_| unreachable!(),
+        );
+    }));
+    assert!(panic.is_err());
+    assert!(output[..size].iter().all(|&b| b == 0));
+    assert_eq!(output[size], 0x83);
+    assert!(signer.work.lock().err().unwrap().into_inner().scrubbed());
+    assert_eq!(
+        signer.sign(b"next", &[], None, &mut output),
+        Err(Status::ThreadError)
+    );
+}

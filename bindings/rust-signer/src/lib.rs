@@ -127,18 +127,31 @@ impl Signer {
                 )
             };
         let gate = Gate::start().advance(0, bound);
-        let trees = gate.ready(1) && w.hash_trees(&self.pool, l, kernel, &self.cache);
-        let gate = gate.advance(1, trees);
-        let signed = gate.ready(2) && self.sign_wots(w, kernel);
-        let gate = gate.advance(2, signed);
-        if !gate.ready(3) {
-            return Err(Status::Fault);
-        }
-        before_verification(w);
-        if !slh_control::freeze(&mut w.sealed, &w.stage) {
-            return Err(Status::Fault);
-        }
-        let gate = gate.advance(3, self.verify_slots(w, kernel));
+        let gate = if self.pool.parallel() && l.xh == 2 && l.fa <= 9 {
+            w.run_team(
+                &self.pool,
+                l,
+                kernel,
+                &self.cache,
+                gate,
+                before_verification,
+            )
+            .ok_or(Status::Fault)?
+        } else {
+            let trees = gate.ready(1) && w.hash_trees(&self.pool, l, kernel, &self.cache);
+            let gate = gate.advance(1, trees);
+            let signed = gate.ready(2) && self.sign_wots(w, kernel);
+            let gate = gate.advance(2, signed);
+            if !gate.ready(3) {
+                return Err(Status::Fault);
+            }
+            before_verification(w);
+            if !slh_control::freeze(&mut w.sealed, &w.stage) {
+                return Err(Status::Fault);
+            }
+            let gate = gate.advance(3, self.verify_slots(w, kernel));
+            gate
+        };
         if !gate.ready(4) {
             return Err(Status::Fault);
         }

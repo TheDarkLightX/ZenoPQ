@@ -328,6 +328,15 @@ pub fn geometry(set: u8) -> (r:(usize,usize,usize,usize,usize,usize))
             _ => (32,17,4,9,35),
         };
     let size = signature_bytes(n,d,h,a,k);
+    // Split the nonlinear size calculation into the six public geometries.
+    proof {
+        if shape == 1 { assert(size == 7856); }
+        else if shape == 2 { assert(size == 17088); }
+        else if shape == 3 { assert(size == 16224); }
+        else if shape == 4 { assert(size == 35664); }
+        else if shape == 5 { assert(size == 29792); }
+        else { assert(shape == 6 && size == 49856); }
+    }
     (n,d,h,a,k,size)
 }
 
@@ -518,5 +527,24 @@ impl Tickets {
         self.u += 1;
         Some(ticket)
     }
+}
+}
+
+verus! {
+/// The update supplied to the atomic cursor. A failed compare-exchange
+/// retries with a new value, and contributes no ticket.
+pub fn successor(i: usize, jobs: usize) -> (next: Option<usize>)
+    ensures
+        next.is_some() == (i < jobs),
+        next.is_some() ==> next.unwrap() == i + 1 && next.unwrap() <= jobs,
+{
+    if i < jobs { Some(i + 1) } else { None }
+}
+
+/// Called under exclusive access after the caller has drained the queue.
+pub fn phase_complete(claims: usize, writes: usize, jobs: usize, failed: bool) -> (ok: bool)
+    ensures ok == complete(claims as int, writes as int, jobs as int, failed),
+{
+    !failed && claims == jobs && writes == jobs
 }
 }

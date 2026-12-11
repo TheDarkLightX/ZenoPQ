@@ -37,6 +37,22 @@ impl Pool {
         Ok(result)
     }
 
+    pub(crate) fn parallel(&self) -> bool {
+        self.pool.is_some()
+    }
+
+    pub(crate) fn together<R>(&self, help: impl Fn() + Sync, lead: impl FnOnce() -> R) -> R {
+        let Some(pool) = &self.pool else {
+            return lead();
+        };
+        pool.in_place_scope(|scope| {
+            for _ in 1..self.threads {
+                scope.spawn(|_| help());
+            }
+            lead()
+        })
+    }
+
     /// The caller drains work and participates in the requested budget.
     pub(crate) fn ranges<T: Send>(
         &self,
