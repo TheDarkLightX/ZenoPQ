@@ -244,3 +244,19 @@ workloads and two controls as revision 1.2. For adoption require at least
 no repeated warm regression above 10% on either other primary workload
 and no increase in tracked bytes. Keep the original C speed gate separate.
 An implementation missing these criteria stays opt-in or is rejected.
+
+### Confirmation of the selected case
+
+The broad experiment passed the primary Rust gate, but its SHA2-256f warm
+medians regressed and the two SHA2-128f intervals overlapped zero. Limit
+the proposed change to set 2, eight threads, cache depth zero. All other
+configurations keep the compact scheduler. Bound private WOTS scratch to
+the exact record width of set 2. Recheck all 648 configurations after the
+change, including fresh fault and cleanup controls on that path.
+
+Test two further blocks of 128 new keys per baseline, alternating order.
+Use the same four-request protocol and the same 8,192 pause limit. Require
+positive median warm savings against compact Rust in each block and a
+positive lower endpoint of the pooled paired 95% bootstrap interval.
+Otherwise leave this path opt-in. Report the separate result versus C.
+This confirmation cannot overturn the original multi-workload C gate.
