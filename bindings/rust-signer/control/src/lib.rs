@@ -426,3 +426,97 @@ pub fn plan(q:u64, cap:usize, bytes1:usize, bytes2:usize, p0:Option<(u64,u64)>,
     else { Some(2) }
 }
 }
+
+verus! {
+/// Minimal common capacity for two non-overlapping phases.
+/// The live candidate is always stored separately.
+pub fn capacity(roots:usize, size:usize) -> (r:usize)
+    ensures
+        fits(r as int,roots as int,size as int),
+        forall |k:int| #[trigger] fits(k,roots as int,size as int) ==> k >= r,
+        r == roots || r == size,
+{
+    if roots > size { roots } else { size }
+}
+
+/// The largest public family has at most 35 * 16 pieces, with two
+/// independently computed roots per piece and at most 32 bytes per root.
+pub fn root_layout(first:usize, second:usize, n:usize) -> (r:(usize,usize))
+    requires first <= 560, second <= 560, 1 <= n <= 32,
+    ensures
+        r.0 == 2*first*n,
+        r.1 == 2*(first+second)*n,
+        r.0 <= r.1 <= 71680,
+        r.1 - r.0 == 2*second*n,
+{
+    assert(0 <= 2*first*n <= 35840) by (nonlinear_arith) requires first <= 560, 1 <= n <= 32;
+    assert(0 <= 2*second*n <= 35840) by (nonlinear_arith) requires second <= 560, 1 <= n <= 32;
+    assert(2*first*n + 2*second*n == 2*(first+second)*n) by (nonlinear_arith);
+    let left=2*first*n;
+    (left,left+2*second*n)
+}
+
+/// A successful freeze overwrites all earlier root bytes, including
+/// bytes outside the public signature span. On refusal nothing changes.
+pub fn freeze(dst:&mut [u8], candidate:&[u8]) -> (ok:bool)
+    ensures
+        final(dst)@.len() == old(dst)@.len(),
+        ok == (candidate@.len() <= old(dst)@.len()),
+        ok ==> image(final(dst)@,candidate@),
+        !ok ==> final(dst)@ == old(dst)@,
+{
+    if dst.len() < candidate.len() { return false; }
+    let mut i=0usize;
+    while i < candidate.len()
+        invariant
+            dst@.len() == old(dst)@.len(),
+            i <= candidate@.len() <= dst@.len(),
+            forall |j:int| 0 <= j < i ==> #[trigger] dst@[j] == candidate@[j],
+        decreases candidate.len()-i,
+    {
+        dst[i]=candidate[i];
+        i+=1;
+    }
+    while i < dst.len()
+        invariant
+            dst@.len() == old(dst)@.len(),
+            candidate@.len() <= i <= dst@.len(),
+            forall |j:int| 0 <= j < candidate@.len() ==> #[trigger] dst@[j] == candidate@[j],
+            forall |j:int| candidate@.len() <= j < i ==> #[trigger] dst@[j] == 0u8,
+        decreases dst.len()-i,
+    {
+        dst[i]=0;
+        i+=1;
+    }
+    true
+}
+}
+
+verus! {
+/// Owned by the request queue. All claims run under the queue's mutex.
+/// u denotes the index of the next unclaimed record.
+pub struct Tickets { u: usize, limit: usize }
+impl Tickets {
+    pub closed spec fn issued(&self) -> int { self.u as int }
+    pub closed spec fn total(&self) -> int { self.limit as int }
+
+    pub fn new(jobs: usize) -> (r:Self)
+        ensures r.issued() == 0, r.total() == jobs,
+    { Self {u:0,limit:jobs} }
+
+    pub fn claim(&mut self) -> (r:Option<usize>)
+        ensures
+            final(self).total() == old(self).total(),
+            r.is_some() == (old(self).issued() < old(self).total()),
+            r.is_some() ==> r.unwrap() == old(self).issued() && r.unwrap() < old(self).total(),
+            r.is_some() ==> final(self).issued() == old(self).issued()+1,
+            r.is_none() ==> final(self).issued() == old(self).issued(),
+            old(self).issued() <= old(self).total() ==> final(self).issued() <= final(self).total(),
+    {
+        if self.u >= self.limit { return None; }
+        let ticket=self.u;
+        self.u += 1;
+        Some(ticket)
+    }
+}
+}

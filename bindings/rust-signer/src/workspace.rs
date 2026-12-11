@@ -3,6 +3,7 @@ use pq_native::{DIGEST_BYTES, Kernel, PLAN_BYTES, wipe_buffer};
 use std::{
     mem::size_of,
     ops::{Deref, DerefMut},
+    sync::Mutex,
 };
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
@@ -49,13 +50,9 @@ struct Task {
     index: usize,
     part: usize,
     twin: bool,
-    data: usize,
 }
 
 impl Task {
-    fn count(self, l: Layout) -> usize {
-        if self.fors { l.fparts } else { l.xparts }
-    }
     fn height(self, l: Layout) -> usize {
         if self.fors { l.fh } else { l.xh }
     }
@@ -72,68 +69,53 @@ impl Task {
     }
 }
 
-/// The high-cost family goes first. No per-job pointer or index table.
-fn families(l: Layout) -> (bool, usize, usize) {
-    let f = l.fparts * l.fors_trees;
-    let x = l.xparts * l.fresh;
-    let fors_heavy = (1 << l.fh) * 3 > (1 << l.xh) * (2 * l.n + 3) * 16;
-    if fors_heavy {
-        (true, f, x)
-    } else {
-        (false, x, f)
-    }
+/// Tickets and storage use the same family order. This makes every
+/// n-byte output a final reduction row, independent of completion order.
+#[derive(Clone, Copy)]
+struct Forest {
+    first_fors: bool,
+    first: usize,
+    second: usize,
+    split: usize,
+    bytes: usize,
 }
 
-fn tasks(l: Layout, start: usize, end: usize) -> impl Iterator<Item = Task> {
-    let (first_fors, first, second) = families(l);
-    let mut offset = 0;
-    (start..end).map(move |ticket| {
-        let (leading, piece, twin) = slh_control::decode(ticket, first, second);
-        let fors = leading == first_fors;
+impl Forest {
+    fn new(l: Layout) -> Self {
+        let f = l.fparts * l.fors_trees;
+        let x = l.xparts * l.fresh;
+        let first_fors = (1 << l.fh) * 3 > (1 << l.xh) * (2 * l.n + 3) * 16;
+        let (first, second) = if first_fors { (f, x) } else { (x, f) };
+        let (split, bytes) = slh_control::root_layout(first, second, l.n);
+        Self {
+            first_fors,
+            first,
+            second,
+            split,
+            bytes,
+        }
+    }
+
+    fn task(self, l: Layout, ticket: usize) -> Task {
+        let (leading, piece, twin) = slh_control::decode(ticket, self.first, self.second);
+        let fors = leading == self.first_fors;
         let parts = if fors { l.fparts } else { l.xparts };
-        let task = Task {
+        Task {
             fors,
             index: piece / parts,
             part: piece % parts,
             twin,
-            data: offset,
-        };
-        offset += l.n + if twin { 0 } else { task.path_bytes(l) };
-        task
-    })
-}
-
-struct Shard {
-    start: usize,
-    end: usize,
-    output: Secret,
-}
-
-impl Shard {
-    fn compute(&mut self, l: Layout, kernel: Kernel<'_>, plan: &[u8; PLAN_BYTES]) -> bool {
-        let mut unused = Zeroizing::new([0u8; MAX_PATH]);
-        for task in tasks(l, self.start, self.end) {
-            let path_len = task.path_bytes(l);
-            let (root, path) = self.output[task.data..].split_at_mut(l.n);
-            let path = if task.twin {
-                &mut unused[..path_len]
-            } else {
-                &mut path[..path_len]
-            };
-            if !kernel.tile(
-                plan,
-                task.fors,
-                task.height(l) as u32,
-                task.index as u32,
-                task.part as u32,
-                task.twin,
-                root,
-                path,
-            ) {
-                return false;
-            }
         }
-        true
+    }
+
+    /// All output writers have joined before the caller splits this view.
+    fn families(self, roots: &mut [u8]) -> (&mut [u8], &mut [u8]) {
+        let (first, second) = roots.split_at_mut(self.split);
+        if self.first_fors {
+            (first, second)
+        } else {
+            (second, first)
+        }
     }
 }
 
@@ -141,27 +123,23 @@ pub(crate) struct Workspace {
     pub(crate) plan: [u8; PLAN_BYTES],
     pub(crate) digest: [u8; DIGEST_BYTES],
     pub(crate) stage: Secret,
+    // Holds independent pairs of roots, then the immutable verification
+    // snapshot after the last reduction. Never aliases the live candidate.
     pub(crate) sealed: Secret,
     pub(crate) inputs: Secret,
     pub(crate) diffs: Secret,
-    fors: Secret,
-    xmss: Secret,
-    shards: Vec<Shard>,
 }
 
 impl Workspace {
-    pub(crate) fn new(l: Layout, threads: usize) -> Result<Self, Status> {
-        let shards = plan_shards(l, threads)?;
+    pub(crate) fn new(l: Layout) -> Result<Self, Status> {
+        let capacity = slh_control::capacity(Forest::new(l).bytes, l.sig_bytes);
         Ok(Self {
             plan: [0; PLAN_BYTES],
             digest: [0; DIGEST_BYTES],
             stage: secret(l.sig_bytes)?,
-            sealed: secret(l.sig_bytes)?,
+            sealed: secret(capacity)?,
             inputs: secret((l.layers + 1) * l.n)?,
             diffs: secret(l.layers + 1)?,
-            fors: secret(2 * l.n * l.fparts * l.fors_trees)?,
-            xmss: secret(2 * l.n * l.xparts * l.fresh)?,
-            shards,
         })
     }
 
@@ -170,7 +148,7 @@ impl Workspace {
     pub(crate) fn check_top(&mut self, pool: &Pool, l: Layout, k: Kernel<'_>) -> bool {
         let zeros = [0u8; 128];
         let dummy = Kernel::new(l.params, &zeros[..4 * l.n]).unwrap();
-        let roots = &mut self.xmss[..2 * l.xparts * l.n];
+        let roots = &mut self.sealed[..2 * l.xparts * l.n];
         dummy.prepare(0, &[], &[], &zeros[..l.n], false, &mut self.plan)
             && self.plan[2] == 0
             && pool.ranges(roots, l.n, |id, root| {
@@ -205,17 +183,46 @@ impl Workspace {
         cache: &[u8],
     ) -> bool {
         let plan = &self.plan;
-        if !pool.ranges(&mut self.shards, 1, |_, list| list[0].compute(l, k, plan)) {
-            return false;
-        }
-        self.collect_tree_parts(l);
-        let plan = &self.plan;
-
+        let forest = Forest::new(l);
         let n = l.n;
+        let roots = &mut self.sealed[..forest.bytes];
+        {
+            // The sole shared writer only merges a public-length path.
+            // All hashing runs outside the lock. A twin never contributes.
+            let stage = Mutex::new(&mut self.stage[..]);
+            if !pool.ranges(roots, n, |ticket, root| {
+                let t = forest.task(l, ticket);
+                let mut private = Zeroizing::new([0u8; MAX_PATH]);
+                let path = &mut private[..t.path_bytes(l)];
+                if !k.tile(
+                    plan,
+                    t.fors,
+                    t.height(l) as u32,
+                    t.index as u32,
+                    t.part as u32,
+                    t.twin,
+                    root,
+                    path,
+                ) {
+                    return false;
+                }
+                if !t.twin {
+                    let off = t.path_offset(l);
+                    let Ok(mut dst) = stage.lock() else {
+                        return false;
+                    };
+                    slh_control::combine(&mut dst[off..off + path.len()], path);
+                }
+                true
+            }) {
+                return false;
+            }
+        }
+        let (fors, xmss) = forest.families(roots);
         let mut pair = Zeroizing::new([0u8; 64]);
         for tree in 0..l.fors_trees {
             let begin = tree * 2 * n * l.fparts;
-            let rows = &mut self.fors[begin..begin + 2 * n * l.fparts];
+            let rows = &mut fors[begin..begin + 2 * n * l.fparts];
             if l.fparts > 1 {
                 let path = (2 + tree * (1 + l.fa)) * n;
                 if !k.reduce_fors(
@@ -236,10 +243,10 @@ impl Workspace {
 
         for slot in 0..=l.layers {
             let roots = if slot == 0 {
-                &self.fors[..]
+                &fors[..]
             } else if slot <= l.fresh {
                 let bytes = 2 * n * l.xparts;
-                &self.xmss[(slot - 1) * bytes..slot * bytes]
+                &xmss[(slot - 1) * bytes..slot * bytes]
             } else {
                 &[]
             };
@@ -258,45 +265,12 @@ impl Workspace {
         true
     }
 
-    fn collect_tree_parts(&mut self, l: Layout) {
-        for shard in &self.shards {
-            for task in tasks(l, shard.start, shard.end) {
-                let roots = if task.fors {
-                    &mut self.fors
-                } else {
-                    &mut self.xmss
-                };
-                let index = 2 * (task.index * task.count(l) + task.part) + usize::from(task.twin);
-                let root = &shard.output[task.data..task.data + l.n];
-                roots[index * l.n..(index + 1) * l.n].copy_from_slice(root);
-
-                // At most one primary tile writes a path in the upstream kernel.
-                // With freshly scrubbed, disjoint paths, OR reconstructs those bytes
-                // without branching on the selected tile.
-                if !task.twin {
-                    let off = task.path_offset(l);
-                    let bytes = task.path_bytes(l);
-                    let path = &shard.output[task.data + l.n..task.data + l.n + bytes];
-                    slh_control::combine(&mut self.stage[off..off + bytes], path);
-                }
-            }
-        }
-    }
-
     pub(crate) fn tracked_bytes(&self) -> usize {
         self.stage.capacity()
             + self.sealed.capacity()
             + self.inputs.capacity()
             + self.diffs.capacity()
-            + self.fors.capacity()
-            + self.xmss.capacity()
-            + self.shards.capacity() * size_of::<Shard>()
             + size_of::<Self>()
-            + self
-                .shards
-                .iter()
-                .map(|s| s.output.capacity())
-                .sum::<usize>()
     }
 
     #[cfg(test)]
@@ -308,11 +282,8 @@ impl Workspace {
             &self.sealed,
             &self.inputs,
             &self.diffs,
-            &self.fors,
-            &self.xmss,
         ]
         .into_iter()
-        .chain(self.shards.iter().map(|s| &s.output[..]))
         .all(|bytes| bytes.iter().all(|&byte| byte == 0))
     }
 }
@@ -340,41 +311,7 @@ impl Drop for Epoch<'_> {
         wipe_buffer(&mut self.sealed);
         wipe_buffer(&mut self.inputs);
         wipe_buffer(&mut self.diffs);
-        wipe_buffer(&mut self.fors);
-        wipe_buffer(&mut self.xmss);
-        for shard in &mut self.shards {
-            wipe_buffer(&mut shard.output);
-        }
     }
-}
-
-fn plan_shards(l: Layout, workers: usize) -> Result<Vec<Shard>, Status> {
-    let (_, first, second) = families(l);
-    let jobs = 2 * (first + second);
-    // Enough independent ranges to redistribute slow lanes. For a single
-    // caller one range avoids queue and allocation costs.
-    let count = if workers == 1 {
-        1
-    } else {
-        (workers * 8).min(jobs)
-    };
-    let mut shards = Vec::new();
-    shards
-        .try_reserve_exact(count)
-        .map_err(|_| Status::NoMemory)?;
-    for lane in 0..count {
-        let start = slh_control::cut(jobs, count, lane);
-        let end = slh_control::cut(jobs, count, lane + 1);
-        let bytes = tasks(l, start, end)
-            .map(|t| l.n + if t.twin { 0 } else { t.path_bytes(l) })
-            .sum();
-        shards.push(Shard {
-            start,
-            end,
-            output: secret(bytes)?,
-        });
-    }
-    Ok(shards)
 }
 
 #[cfg(test)]
@@ -382,6 +319,10 @@ mod tests {
     use super::*;
     use crate::Parameters;
     use std::collections::BTreeSet;
+
+    fn scoped_size(l: Layout) -> usize {
+        Workspace::new(l).unwrap().sealed.len()
+    }
 
     #[test]
     fn all_schedules_cover_each_primary_and_twin_once() {
@@ -401,17 +342,49 @@ mod tests {
                     }
                 }
                 for workers in 1..=18 {
-                    let shards = plan_shards(l, workers).unwrap();
+                    let forest = Forest::new(l);
+                    let jobs = expected.len();
+                    let groups = if workers == 1 { 1 } else { jobs };
                     let mut actual = BTreeSet::new();
-                    for shard in shards {
-                        let mut end = 0;
-                        for task in tasks(l, shard.start, shard.end) {
+                    let mut offset = 0;
+                    let mut storage = vec![0u8; forest.bytes];
+                    let mut claims = slh_control::Tickets::new(groups);
+                    for group in 0..groups {
+                        assert_eq!(claims.claim(), Some(group));
+                        let (start, bytes) = slh_control::take_records(jobs, groups, group, l.n);
+                        assert_eq!(start * l.n, offset);
+                        for ticket in start..start + bytes / l.n {
+                            let task = forest.task(l, ticket);
                             assert!(actual.insert((task.fors, task.index, task.part, task.twin)));
-                            assert_eq!(task.data, end);
                             assert!(task.path_offset(l) + task.path_bytes(l) <= l.sig_bytes);
-                            end += l.n + if task.twin { 0 } else { task.path_bytes(l) };
+                            assert!(task.path_bytes(l) <= MAX_PATH);
+                            let row = 2
+                                * (task.index * if task.fors { l.fparts } else { l.xparts }
+                                    + task.part)
+                                + usize::from(task.twin);
+                            let (f, x) = forest.families(&mut storage);
+                            let family = if task.fors { f } else { x };
+                            family[row * l.n..(row + 1) * l.n].fill(1);
+                            assert!(
+                                storage[ticket * l.n..(ticket + 1) * l.n]
+                                    .iter()
+                                    .all(|&x| x == 1)
+                            );
                         }
-                        assert_eq!(end, shard.output.len());
+                        offset += bytes;
+                    }
+                    assert_eq!(claims.claim(), None);
+                    assert_eq!(offset, forest.bytes);
+                    assert_eq!(storage, vec![1; forest.bytes]);
+                    assert_eq!(scoped_size(l), forest.bytes.max(l.sig_bytes));
+                    if std::env::var_os("PQ_LAYOUT_REPORT").is_some() {
+                        println!(
+                            "LAYOUT {set} {cached} {workers} {} {} {} {}",
+                            l.sig_bytes,
+                            l.fors_trees * l.fparts,
+                            l.fresh * l.xparts,
+                            scoped_size(l)
+                        );
                     }
                     assert_eq!(expected, actual);
                     checked += 1;

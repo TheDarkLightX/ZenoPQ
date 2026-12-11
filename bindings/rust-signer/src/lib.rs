@@ -35,7 +35,7 @@ impl Signer {
         own_key.copy_from_slice(sk);
         let mut cache = secret(layout.cache_bytes)?;
         let pool = Pool::new(threads)?;
-        let mut work = Workspace::new(layout, threads)?;
+        let mut work = Workspace::new(layout)?;
         let valid = if cached == 0 && threads >= 8 && layout.xparts >= 8 {
             let mut epoch = Epoch(&mut work);
             epoch.check_top(
@@ -135,7 +135,9 @@ impl Signer {
             return Err(Status::Fault);
         }
         before_verification(w);
-        w.sealed.copy_from_slice(&w.stage);
+        if !slh_control::freeze(&mut w.sealed, &w.stage) {
+            return Err(Status::Fault);
+        }
         let gate = gate.advance(3, self.verify_slots(w, kernel));
         if !gate.ready(4) {
             return Err(Status::Fault);
@@ -159,7 +161,7 @@ impl Signer {
                 &w.diffs,
                 l.layers,
                 &w.stage,
-                &w.sealed,
+                &w.sealed[..l.sig_bytes],
                 l.sig_bytes,
             )
             .ok_or(Status::Fault)?;
@@ -190,7 +192,7 @@ impl Signer {
     }
 
     fn verify_slots(&self, w: &mut Workspace, kernel: Kernel<'_>) -> bool {
-        let stage = &w.sealed;
+        let stage = &w.sealed[..self.layout.sig_bytes];
         let digest = &w.digest;
         let l = self.layout;
         let inputs = &w.inputs[..l.layers * l.n];

@@ -63,23 +63,22 @@ impl Pool {
         // Split ownership while holding the lock, run the CPU-heavy part
         // outside it. Slow lanes do not strand any of their later ranges.
         let lanes = self.threads.min(jobs);
-        let groups = (lanes * 8).min(jobs);
-        let queue = Mutex::new((0usize, data));
+        // One claimed row per dispatch. Every expensive operation runs
+        // after the guard is released, including the primary path merge.
+        let queue = Mutex::new((slh_control::Tickets::new(jobs), data));
         let drain = || {
             while !failed.load(Relaxed) {
                 let (first, chunk) = {
                     let mut queue = queue.lock().unwrap();
-                    let (group, rest) = &mut *queue;
-                    if *group == groups {
+                    let (tickets, rest) = &mut *queue;
+                    let Some(first) = tickets.claim() else {
                         break;
-                    }
-                    let (first, bytes) = slh_control::take_records(jobs, groups, *group, stride);
-                    *group += 1;
-                    let (chunk, tail) = std::mem::take(rest).split_at_mut(bytes);
+                    };
+                    let (chunk, tail) = std::mem::take(rest).split_at_mut(stride);
                     *rest = tail;
                     (first, chunk)
                 };
-                if !run(first, chunk) {
+                if !work(first, chunk) {
                     failed.store(true, Relaxed);
                     break;
                 }
