@@ -1,0 +1,144 @@
+# SLH-DSA signer specification, revision 1
+
+This document fixes the contract before implementation. It targets an opt-in Rust
+signer over the unmodified Clever job ABI in cleverlang/clever-pq at
+`cf5b35d21b350a293f1af6ff85c27abaeea2b3b7`. The existing Rust binding and C
+signer remain independent references. This is research software.
+
+## Observable result
+
+For a valid key K, immutable message M, context C and optional randomness A,
+the unique permitted successful result is the exact byte string returned by
+upstream's hardened pure external SLH-DSA signing operation on (K,M,C,A).
+It must also verify with the embedded public key and (M,C). See
+[FIPS 205](https://doi.org/10.6028/NIST.FIPS.205) sections 9–10 and the
+[upstream API](../c/clever_pq_signer.h). Pure mode uses the domain-separated
+external encoding with a one-byte context length. The kernel performs that
+encoding exactly once. No prehash, internal signing, key export or implicit
+random generator is offered by this scheduler. Success must be independent
+of worker count, order of execution and cache depth.
+
+## Geometry and representation
+
+IDs 1–6 select SHA2, 7–12 select SHAKE in the same order. Widths are bytes.
+Only these rows are valid. Here d counts XMSS layers, h is the height per
+layer, a the FORS height and k the number of FORS trees.
+
+| IDs | shape | n | d | h | a | k | signature |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 1, 7 | 128s | 16 | 7 | 9 | 12 | 14 | 7856 |
+| 2, 8 | 128f | 16 | 22 | 3 | 6 | 33 | 17088 |
+| 3, 9 | 192s | 24 | 7 | 9 | 14 | 17 | 16224 |
+| 4, 10 | 192f | 24 | 22 | 3 | 8 | 33 | 35664 |
+| 5, 11 | 256s | 32 | 8 | 8 | 14 | 22 | 29792 |
+| 6, 12 | 256f | 32 | 17 | 4 | 9 | 35 | 49856 |
+
+- Require at least 32-bit usize. All spans are half-open. The key consists
+  of SK.seed, SK.prf, PK.seed and PK.root, each exactly n bytes.
+- Let W = (2n+3)n, H = (1+k(1+a))n and L = W+hn. The signature of size
+  S = H+dL contains R in [0,n), k FORS records each of length (1+a)n
+  starting at n, then d consecutive records of W WOTS bytes and hn auth bytes.
+- Let b = min(10,a). Let x = 2 for SHA2 shapes with h at most 4, x = 4
+  for set 11, otherwise x = min(5,h). The part counts are F = 2^(a-b)
+  and X = 2^(h-x). There are kF FORS tiles and (d-c)X fresh XMSS tiles
+  for cache depth c. Each tile has a primary and a separate twin. The
+  canonical row index is 2(tree × parts + part) + twin in its own family.
+  A compact ticket order may permute the two families.
+- A cache is an opaque, same-build secret. With B = 2^h leaves and
+  T = (2B-1)n, depths 0, 1, 2 hold respectively 0, 2n+T and
+  2n+(1+B)T+BW bytes. Nonempty caches start with the embedded public key.
+  Heap order and link order must exactly match the reference signer.
+  Caches are never shared across keys or serialized.
+
+## Construction, ownership and failures
+
+1. Validate set, key size, worker count t in [1,18] including the caller,
+   and c in [0,2] before processing the key. Invalid inputs are BadArgument.
+   Own a private key copy. Return NoMemory for fallible buffer reservation
+   failure and ThreadError for worker creation failure. Roll back partial
+   pools. Process abort and unrecoverable allocator failure are outside this API.
+2. Recompute and compare the top root before accepting the key. SK.prf is
+   unconstrained by the public root. For a parallel check, the top tree
+   address is always zero, regardless of the public dummy request used for
+   its plan. Check the reduction of both copies against the supplied root.
+   A cache build checks tree copies, top root and any WOTS links. Return
+   Fault on failure. Never return a partially initialized signer.
+3. Validate each request before locking. Context length is 0–255. None
+   selects deterministic mode, Some requires exactly n caller-supplied
+   fresh random bytes. Empty messages and contexts are valid. A short output
+   or invalid argument produces BadArgument and zeroes exactly min(capacity,S)
+   bytes. Rust references express live, non-aliasing writable spans.
+4. Only one valid request may own a signer. Contention returns Busy and
+   leaves caller bytes unchanged. A poisoned workspace returns ThreadError
+   with a zeroed S-byte prefix. After admission a failed check returns Fault
+   with that prefix zeroed. No failure reports a successful length.
+   Never change the caller's tail beyond S. Return Ok(S) only after release.
+5. No worker may outlive its borrowed buffers. Join each scoped computation
+   before reading its outputs or wiping them. Join the pool before discarding
+   persistent secrets. Scrub staged secrets, paths, roots, plan, digest,
+   verification bytes, snapshots and scratch on every admitted exit including
+   unwinding. Clear the owned key and cache on drop. No secret logging.
+   Caller buffers, register spills and internal native stacks are outside
+   this erasure claim.
+
+## Epoch and publication
+
+The following stages form the release authority. A failed stage transitions
+to a terminal refusal, with no retry or publication inside that epoch.
+
+| Step | Required successful effect |
+|---|---|
+| Bind | Match cache identity, prepare the 96-byte plan, check c, copy R, independently derive the 64-byte verification digest for this request. |
+| Trees | Execute each primary and twin once in disjoint writable storage. Reduce FORS trees and all d+1 slots, check paired roots, use only the selected cached paths and check the final public root. |
+| Sign | Write exactly d−[c=2] WOTS records after their inputs are ready. The remaining record, if any, comes from the checked cache. |
+| Verify | Freeze a full candidate snapshot. Initially every slot fails. Slot 0 verifies FORS. Slots 1..d verify their layer against the next root or PK.root. All d+1 calls must complete. |
+| Rebind | Check c and independently rederive the digest using the original request and R. Require digest equality, exactly d+1 zero difference bytes and byte-for-byte equality of candidate and snapshot. |
+| Publish | Only the Clever release kernel can declassify the checked snapshot. Check its return status and exact output equality before reporting success. Wipe on any failure. |
+
+Every nonempty tile group has exactly one path-producing primary by the
+packed-tree ABI. Other paths start and stay zero. Merging by bytewise OR
+must reproduce the single payload. Each reduction consumes complete rows.
+No job may skip its twin, count a failed job as success, or consume a
+partially reduced predecessor. Scheduling depends only on public dimensions
+and completion. A bounded number of active workers processes finite disjoint
+ranges. Progress assumes terminating kernels, a fair runtime and available
+resources. Do not spin indefinitely waiting for an absent participant.
+
+## Verification boundary
+
+The executable control core must be compiled from the same Rust source that
+Verus checks, with no admitted lemma, external proof body or assumed function.
+Its obligations include input acceptance and wipe length, layout identities,
+ticket decoding and partition coverage, fail-closed stage transitions,
+fixed-length comparisons, path combination, the full slot predicate and the
+publication decision. Validate the predicates independently against literal
+tables, exhaustive schedules, deliberately false inputs and real signer runs.
+The checker must reject an intentionally weakened release decision.
+
+The Rust shell must use safe code. The raw ABI is a distinct dependency.
+Its contract requires exact input/output lengths, exclusive outputs, unchanged
+inputs, no retained pointers, deterministic results, valid initialization and
+the specified failure status. Trust the compiler, Verus and its solver, Rust
+libraries, synchronization, FFI implementation and Clever kernels. The
+scheduler proof cannot by itself establish those assumptions, cryptographic
+security, hardware fault tolerance, machine-code constant time or formal
+FIPS validation. One injected inconsistency before release must fail closed
+when a checked independent copy remains intact. Exclude coordinated corruption
+of both copies, arbitrary control flow changes and faults after final checks.
+
+## Qualification and efficiency
+
+Require matching constructor outcomes, exact cache images, deterministic and
+hedged signatures for all 36 set/depth combinations, all 648 schedule shapes,
+boundary and contention checks, fault refusal, cleanup and reuse. Run external
+pure ACVP cases for all available sets and the native reference suites. Keep
+proof results, differential tests, trust assumptions and timings separate.
+
+Measure an unchanged upstream C signer and the earlier Rust prototype on the
+same generated object, CPU affinity, caller-inclusive worker count and input
+seeds. Record construction, first use, warm calls, teardown and tracked bytes
+separately. Alternating order, fresh blocks and per-pair statistics are
+required. An improvement in setup alone is a setup result. An overall
+speedup requires at least 20% less first-use or warm time in both fresh
+blocks of a named primary workload without a repeated >10% regression on
+the other primary workloads. Keep the experiment opt-in until qualified.
