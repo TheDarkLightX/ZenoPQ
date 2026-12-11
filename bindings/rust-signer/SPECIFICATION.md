@@ -204,3 +204,43 @@ path for memory if it saves at least 20% of the tracked Rust signer bytes
 in both uncached eight-thread primary workloads and has no repeated warm
 regression above 10% against fb3faa6 on a primary workload. Otherwise keep
 it experimental and selectable. The original speed threshold against C stands.
+
+## Revision 1.3. One worker scope with checked phase boundaries
+
+The incumbent is the compact Rust signer at 3a3017e. The reference remains
+the upstream C signer at cf5b35d. This experiment targets repeated calls
+on SHA2-128f with eight caller-inclusive threads. Keep the full release
+contract, native adapter, kernel object, cache format and retained payload.
+No dispatch choice may depend on key material, message content or results.
+
+1. Use one scoped team for tree work, WOTS and verification. The caller
+   must be able to complete every phase even if no helper starts in time.
+   Never wait for a fixed number of workers. A helper may join a later
+   phase or retire early. Bound any polling between phases. On a failed
+   phase, stop advancing and join the scope before clearing live storage.
+2. Assign each phase a distinct increasing number and a fresh cursor
+   initially zero. A successful claim at i below the limit returns exactly
+   i and advances to i+1. Exhaustion leaves the cursor unchanged. An old
+   reader must release its access before the caller changes the phase.
+   A late reader may only take work from the phase it actually observes.
+   Synchronization and termination under fair scheduling are assumptions.
+3. Count successful writes separately from claims. The caller must finish
+   draining the queue, exclude all workers from that phase, check that the
+   claimed and completed counts both equal the expected count and check
+   that no failure was reported. No partial result may advance the gate.
+   Each tree still owns one root and its private zeroed path. Publish
+   completed rows under exclusive access, OR only the primary path, then
+   reduce only after the whole phase has closed.
+4. Complete the checked reductions before signing. Finish all WOTS writes
+   before freezing. Initialize every verification result to failure before
+   publishing an immutable verification view. Protect each write to a
+   result slot. Preserve the rebind, full comparison, native release and
+   cleanup checks. Wipe all new secret-bearing temporary storage on exit.
+
+Select the bounded wait policy on separate calibration keys. Report fresh
+paired measurements against both baselines on the same three primary
+workloads and two controls as revision 1.2. For adoption require at least
+10% lower median paired warm time than 3a3017e in both SHA2-128f blocks,
+no repeated warm regression above 10% on either other primary workload
+and no increase in tracked bytes. Keep the original C speed gate separate.
+An implementation missing these criteria stays opt-in or is rejected.
