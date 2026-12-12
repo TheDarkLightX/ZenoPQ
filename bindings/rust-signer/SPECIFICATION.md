@@ -316,3 +316,23 @@ paired elapsed savings against single-scope in each of two new blocks of
 no extra tracked payload and no short-call warm regression over 5%.
 No expansion of the configuration set or relaxation of the original C
 speed criterion is implied. Keep an inconclusive path experimental.
+
+## Revision 1.5. Temporary buffers in the existing single-scope path
+
+Evaluate the earlier three-phase single-scope scheduler separately from
+the staged experiment. For its only eligible configuration require
+n = 16, FORS tile height 6, XMSS tile height 2 and WOTS width 560.
+The maximum private path length for a common fixed buffer is 112 bytes,
+the larger of the 112-byte FORS and 32-byte XMSS outputs. A root and a
+WOTS input each need 16 bytes. Reject a mismatched geometry before
+dispatch. All arrays remain freshly initialized and wiped in full.
+
+Count the declared root and path arrays of all 154 successful tiles and
+the input and record arrays of all 22 WOTS jobs. Require at least 50%
+fewer aggregate bytes in these four categories, the same tracked payload,
+all parity and refusal checks and no repeated regression over 5% on
+either sustained wall time or CPU against 5a35280 with single-scope.
+Use fresh keys, two blocks of 16 paired batches per baseline and two
+blocks of 64 short pairs. Report elapsed and CPU independently. This
+accounting says nothing about peak stack, compiler spills, resident
+memory, memory bus traffic or cryptographic speed.
