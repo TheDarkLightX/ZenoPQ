@@ -5,19 +5,25 @@ job dependencies, cache format, faults, memory ownership and publication rule.
 This crate is opt-in. Existing consumers of [the Rust binding](../rust) keep
 the upstream implementation. This crate is unpublished and unaudited.
 
+The optional [single-scope scheduler](TEAM.md) keeps helpers available
+across phases on uncached SHA2-128f with eight threads. Enable it with
+`--features single-scope`. The compact scheduler remains the default for
+this crate. See the measurements for both elapsed time and CPU cost.
+
 ## Scope of verification
 
 Verus checks [the executable control core](control/src/lib.rs) against
 [the mathematical predicates](control/src/contract.rs). Cargo links that
-same source. The proof script requires rejection of two deliberately
-incorrect variants. One skips snapshot comparison. The other leaves a
-nonzero byte past the end of a snapshot.
+same source. The proof script requires rejection of three deliberately
+incorrect variants. They skip snapshot comparison, leave a nonzero byte
+after a snapshot or accept an incomplete write count.
 
 | Property | Evidence | Boundary |
 |---|---|---|
 | Key shape, context, randomness, capacity and allowed prefix | Verus plus status and sentinel tests | Caller supplies randomness. Rust borrows enforce disjointness. |
 | Parameter table, signature and cache lengths | Verus over integer arithmetic and machine bounds | The wrapper selects the set and supplies leaf counts. |
 | Job claims, ticket inversion and root offsets | Verus checks the cursor step, decoding, inverse and family lengths. All 648 layouts and real signing configurations were tested. | The mutex, scoped joins, slice handoff and native writes are trusted. |
+| Single-scope closure | Verus checks the cursor successor and completion predicate. [Lean](proofs/Team.lean) checks permutation and coverage under arbitrary completion order. | The runtime must linearize claims and report each successful write once. |
 | Capacity and snapshot | Verus checks the minimum common capacity, prefix copy, cleared tail and short-buffer refusal. [Lean](proofs/Workspace.lean) checks the model independently. | The Rust shell determines phase lifetimes and supplies the lengths. |
 | Bytewise merge | Verus proves OR and zero identity for both inputs | The upstream packed-tree ABI supplies a single contributing path. |
 | Phase order, refusal, exact slot count, every byte zero, candidate equality | Verus over the state transitions and actual comparison loops | Native success bits and the shell's calls of these transitions are assumed truthful. |
@@ -33,7 +39,7 @@ Run the published bindings for applications that need the upstream API.
 
 ## Design
 
-Workers and the caller take one ticket at a time. Each ticket owns one
+In the default path, helpers and the caller take one ticket at a time. Each ticket owns one
 n-byte root row in reduction order. Hashing occurs outside the queue mutex.
 Each worker uses a temporary zero-initialized path on its stack. A second
 mutex protects the bytewise OR of each primary path into the candidate.
@@ -76,12 +82,15 @@ cargo test --release --locked --lib -- --test-threads=1
 cargo build --release --locked --bin bench
 ```
 
-For the standalone memory model use Lean 4.30.0, pinned in
+For the memory and phase models use Lean 4.30.0, pinned in
 `proofs/lean-toolchain`. With that version installed, run the following.
 
 ```sh
-(cd proofs && lean Workspace.lean)
+(cd proofs && lean Workspace.lean && lean Team.lean)
 python3 verify_measurements.py
+python3 verify_team.py
+python3 confirm_team.py
+python3 sustained.py
 ```
 
 The long scheduling test runs one real signature for each set, cache
@@ -102,7 +111,9 @@ the poisoned-handle path.
 python3 ../../tools/import_slhdsa_acvp.py "$FASTSLHDSA/vectors/acvp" ../../tests/vectors/slhdsa
 export PQ_VECTORS="$(cd ../../tests/vectors/slhdsa && pwd)"
 cargo test --release --locked --lib -- --include-ignored --test-threads=1
+cargo test --release --locked --features single-scope --lib -- --include-ignored --test-threads=1
 ./sanitize.sh glue
+./sanitize.sh glue single-scope
 ```
 
 The sanitizer command instruments the C bridge and reference scheduler.
@@ -110,5 +121,5 @@ Use `./sanitize.sh full` to include the generated kernel file. On a traced
 host, LeakSanitizer may be unavailable. The recorded bridge run used
 `ASAN_OPTIONS=detect_leaks=0` and makes no leak-detection claim.
 
-See [measurement protocol](BENCHMARK.md) and [qualification results](RESULTS.md)
-for the live comparison against upstream and the preceding Rust signer.
+See the [single-scope measurements](TEAM.md) and the earlier compact
+[protocol](BENCHMARK.md) and [results](RESULTS.md).

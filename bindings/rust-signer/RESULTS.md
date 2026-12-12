@@ -1,5 +1,8 @@
 # ZenoPQ compact signer qualification
 
+This page describes the [compact revision](https://github.com/TheDarkLightX/ZenoPQ/tree/3a3017ea7ca292deda9eb080ef34e2ea7fefa119/bindings/rust-signer).
+For the subsequent worker scheduling experiment see [single-scope results](TEAM.md).
+
 The compact design passed the [memory criterion](SPECIFICATION.md) and is
 used inside the experimental Rust signer. The original C binding remains
 the default. The speed criterion against C failed.

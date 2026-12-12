@@ -1,5 +1,8 @@
 # Measurement plan
 
+This page describes the [compact revision](https://github.com/TheDarkLightX/ZenoPQ/tree/3a3017ea7ca292deda9eb080ef34e2ea7fefa119/bindings/rust-signer).
+For the subsequent worker scheduling experiment see [single-scope results](TEAM.md).
+
 Baseline is the unmodified C signer at cf5b35d, using the generated
 dist/clever_pq.c shared between both arms of the executable. Build with GCC
 -O3 -march=native and Rust release -C target-cpu=native on Linux x86-64.

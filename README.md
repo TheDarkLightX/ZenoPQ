@@ -2,7 +2,7 @@
 
 ZenoPQ is an independent research fork of [cleverlang/clever-pq](https://github.com/cleverlang/clever-pq).
 We are building a safe Rust scheduler for the SLH-DSA signer and checking its
-control logic with Verus. Lean checks the workspace model. The cryptographic
+control logic with Verus. Lean checks storage bounds and job accounting. The cryptographic
 kernels still come from Clever.
 The Rust signer is experimental and opt-in. The existing language bindings
 remain unchanged.
@@ -11,11 +11,14 @@ remain unchanged.
 - [Specification and acceptance criteria](bindings/rust-signer/SPECIFICATION.md)
 - [Verified control code](bindings/rust-signer/control/src/lib.rs)
 - [Lean model and memory bound](bindings/rust-signer/proofs/Workspace.lean)
-- [Paired results against prior Rust and upstream C](bindings/rust-signer/RESULTS.md)
+- [Paired results against prior Rust and upstream C](bindings/rust-signer/TEAM.md)
+- [Earlier compact workspace results](bindings/rust-signer/RESULTS.md)
 
-In eight-thread tests, ZenoPQ reduced tracked signer memory by 26.6% to
-66.6% compared with the preceding Rust version. Warm SHA2-128f remained
-slower than upstream C. See the paired data for measurement limits.
+For uncached SHA2-128f with eight threads, the optional single-scope
+scheduler reduced median paired warm time by 9.55% against compact Rust.
+In sustained batches it used 13.36% less wall time than compact Rust and
+8.96% more than upstream C. The measured CPU difference against compact
+Rust was inconclusive. The feature remains off by default.
 
 The Verus proof covers the control functions. Native calls, the thread runtime,
 cryptographic correctness and machine-level timing remain outside it.
