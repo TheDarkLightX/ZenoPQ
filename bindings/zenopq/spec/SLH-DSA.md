@@ -68,3 +68,29 @@ self-verification do not prove independent machine execution, physical
 fault resistance, constant-time behavior, compiler erasure, FIPS validation
 or parity with the native implementation's hardening. No Verus or Lean
 proof of these cryptographic functions is claimed.
+
+## Replay
+
+The [Lean model](../proofs/SlhBounds.lean) covers the shape table,
+digest partition, FORS bit and absolute leaf ranges, per-layer record
+bounds, tree index decomposition, convergence to the top tree and the
+three-digit WOTS+ checksum. Both hash families share these arithmetic
+obligations. The model uses natural numbers and a list of bytes. Equality
+with the compiled Rust implementation is outside its scope.
+
+With Lean 4.30.0 and the vector directory produced by
+[the upstream importer](../../../tools/import_slhdsa_acvp.py), run the
+following commands from `bindings/zenopq`. The external suite requires
+`PQ_VECTORS` to name that directory. It checks 120 key generation cases,
+624 signatures and 504 verification decisions.
+
+```sh
+lean proofs/SlhBounds.lean
+cargo test --release --locked --lib slh_dsa::
+cargo test --release --locked --lib slh_dsa:: -- --ignored --nocapture
+```
+
+The default tests include compact known answers derived from NIST
+ACVP-Server [sigGen test cases 117 and 371](https://github.com/usnistgov/ACVP-Server/tree/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/SLH-DSA-sigGen-FIPS205).
+Default tests compare digests of the signatures. The full imported
+suite checks the exact signature bytes.
