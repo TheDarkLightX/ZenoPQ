@@ -8,6 +8,7 @@ publish = false
 # Only affects set 2, eight threads and no cache. Disabled by default.
 single-scope = []
 staged-wots = ["single-scope"]
+all-scopes = ["single-scope"]
 
 [dependencies]
 pq-native = { path = "native" }

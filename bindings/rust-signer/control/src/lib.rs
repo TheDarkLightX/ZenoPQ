@@ -643,3 +643,77 @@ pub fn team_geometry(n:usize, fh:usize, xh:usize, wots:usize) -> (ok:bool)
     n == 16 && fh == 6 && xh == 2 && wots == 560
 }
 }
+
+verus! {
+/// Validate the six fixed array sizes used by full-coverage dispatch.
+pub fn scope_geometry(n:usize, fh:usize, xh:usize, wots:usize, path:usize) -> (ok:bool)
+    ensures
+        ok == ((n == 16 || n == 24 || n == 32) &&
+          (fh == 10 || (n == 16 && fh == 6) || (n == 24 && fh == 8) || (n == 32 && fh == 9))
+          && 2 <= xh <= 5 && wots == (2*n+3)*n && path == (fh+1)*n),
+        ok ==> n * xh <= path && path == n * (fh + 1) && (2*n + 3)*n == wots,
+        ok ==> (forall |cap:int| #[trigger] fits(cap, n*(fh+1), n*xh) == (cap >= path)),
+{
+    2 <= xh && xh <= 5 && (
+        (n == 16 && wots == 560 && ((fh == 6 && path == 112) || (fh == 10 && path == 176))) ||
+        (n == 24 && wots == 1224 && ((fh == 8 && path == 216) || (fh == 10 && path == 264))) ||
+        (n == 32 && wots == 2144 && ((fh == 9 && path == 320) || (fh == 10 && path == 352))))
+}
+}
+
+verus! {
+/// A zero cost always means unavailable. The shell computes layout bytes,
+/// identifies matching sets and rejects overflowing buffers before scoring.
+pub fn batch_score(
+    same:bool, requests:usize, lanes:usize, threads:usize, cached:u8,
+    thread_limit:usize, bytes:usize, byte_limit:usize,
+    service:u64, service_limit:u64, cpu:u64, cpu_limit:u64, wall:u64,
+) -> (r:u64)
+    ensures r == if same && 0 < lanes <= requests && 0 < threads <= 18 &&
+        cached <= 2 && lanes * threads <= thread_limit && bytes <= byte_limit &&
+        0 < service <= service_limit && 0 < cpu <= cpu_limit { wall } else { 0 },
+{
+    if !same || lanes == 0 || lanes > requests || threads == 0 || threads > 18 ||
+       cached > 2 || bytes > byte_limit || service == 0 || service > service_limit ||
+       cpu == 0 || cpu > cpu_limit {
+        return 0;
+    }
+    match lanes.checked_mul(threads) {
+        Some(total) => if total <= thread_limit { wall } else { 0 },
+        None => 0,
+    }
+}
+
+pub open spec fn cheapest(costs:Seq<u64>, n:int, pos:int) -> bool {
+    &&& 0 <= pos < n
+    &&& costs[pos] > 0
+    &&& forall |j:int| 0 <= j < n && #[trigger] costs[j] > 0 ==>
+          costs[pos] < costs[j] || (costs[pos] == costs[j] && pos <= j)
+}
+
+/// Select the first minimum positive measured cost among any number of rows.
+pub fn batch_winner(costs:&[u64]) -> (r:Option<usize>)
+    ensures
+        r.is_none() == (forall |j:int| 0 <= j < costs@.len() ==> #[trigger] costs@[j] == 0),
+        r.is_some() ==> cheapest(costs@,costs@.len() as int,r.unwrap() as int),
+{
+    let mut best:Option<usize>=None;
+    let mut i=0;
+    while i < costs.len()
+        invariant
+          i <= costs.len(),
+          best.is_none() ==> forall |j:int| 0 <= j < i ==> #[trigger] costs@[j] == 0,
+          best.is_some() ==> cheapest(costs@,i as int,best.unwrap() as int),
+        decreases costs.len()-i,
+    {
+        if costs[i] > 0 {
+            match best {
+                None => best=Some(i),
+                Some(old) => if costs[i] < costs[old] { best=Some(i); }
+            }
+        }
+        i+=1;
+    }
+    best
+}
+}

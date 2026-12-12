@@ -57,13 +57,15 @@ impl Layout {
         })
     }
 
-    /// Only this public configuration is eligible for the single-scope
-    /// path. Its WOTS record holds exactly 35 16-byte chains.
+    /// The original single-scope case is the only layout with a checked
+    /// staged-WOTS permutation, even when all-scopes is enabled.
+    pub(crate) fn original_scope(self, threads: usize) -> bool {
+        Some(self.params) == Parameters::new(2) && self.cached == 0 && threads == 8
+    }
+
     pub(crate) fn single_scope(self, threads: usize) -> bool {
-        cfg!(feature = "single-scope")
-            && Some(self.params) == Parameters::new(2)
-            && self.cached == 0
-            && threads == 8
+        (cfg!(feature = "all-scopes") && (1..=18).contains(&threads))
+            || (cfg!(feature = "single-scope") && self.original_scope(threads))
     }
 
     pub(crate) fn wots_layers(self) -> usize {

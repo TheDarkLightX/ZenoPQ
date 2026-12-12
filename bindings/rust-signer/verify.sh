@@ -62,3 +62,23 @@ fi
 grep -F 'postcondition not satisfied' "$tmp/log"
 grep -F 'rows@.len()==154' "$tmp/log"
 echo 'PASS Verus rejected omission of the pending record check'
+
+# Reject a later tied row and an over-budget service time.
+for rule in tie service; do
+    if [[ "$rule" == tie ]]; then
+        sed 's/costs\[i\] < costs\[old\]/costs[i] <= costs[old]/' control/src/lib.rs > "$tmp/lib.rs"
+    else
+        sed 's/service > service_limit ||/false ||/' control/src/lib.rs > "$tmp/lib.rs"
+    fi
+    if cmp -s control/src/lib.rs "$tmp/lib.rs"; then
+        echo "missing $rule mutation site" >&2
+        exit 1
+    fi
+    if "$checker" --crate-type=lib --no-cheating "$tmp/lib.rs" >"$tmp/log" 2>&1; then
+        echo "unexpected acceptance of batch $rule mutation" >&2
+        exit 1
+    fi
+    grep -E 'invariant not satisfied|postcondition not satisfied' "$tmp/log"
+    grep -E 'cheapest\(|ok ==|r == if same|batch_score\(|service_limit' "$tmp/log"
+    echo "PASS Verus rejected batch $rule mutation"
+done

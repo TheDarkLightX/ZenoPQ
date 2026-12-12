@@ -132,6 +132,12 @@ pub(crate) struct Workspace {
 }
 
 impl Workspace {
+    pub(crate) fn planned_bytes(l: Layout) -> usize {
+        size_of::<Self>()
+            + l.sig_bytes
+            + slh_control::capacity(Forest::new(l).bytes, l.sig_bytes)
+            + (l.layers + 1) * (l.n + 1)
+    }
     pub(crate) fn new(l: Layout) -> Result<Self, Status> {
         let capacity = slh_control::capacity(Forest::new(l).bytes, l.sig_bytes);
         Ok(Self {

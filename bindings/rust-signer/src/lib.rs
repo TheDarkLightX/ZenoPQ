@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! A prototype scheduler for the existing Clever SLH-DSA kernels.
 
+pub mod batch;
 mod layout;
 mod pool;
 mod workspace;

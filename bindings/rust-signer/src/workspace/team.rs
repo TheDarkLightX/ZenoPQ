@@ -12,7 +12,7 @@ use std::sync::{Mutex, RwLock};
 use zeroize::Zeroizing;
 
 const PAUSES: usize = 8192;
-// The eligibility check and team_geometry fix all sizes before any job.
+// The original short-tree specialization. SHAKE-128f shares these sizes.
 const N: usize = 16;
 const PATH: usize = 7 * N;
 const WOTS: usize = 35 * N;
@@ -141,12 +141,49 @@ impl Workspace {
         gate: Gate,
         before_verification: impl FnOnce(&mut Self),
     ) -> Option<Gate> {
-        if !gate.ready(1) || !slh_control::team_geometry(l.n, l.fh, l.xh, l.wots_bytes) {
+        if !gate.ready(1) || !l.single_scope(pool.threads()) || cache.len() != l.cache_bytes {
             return None;
         }
-        #[cfg(feature = "staged-wots")]
-        if l.single_scope(pool.threads()) {
+        if l.original_scope(pool.threads()) {
+            if !slh_control::team_geometry(l.n, l.fh, l.xh, l.wots_bytes) {
+                return None;
+            }
+            #[cfg(feature = "staged-wots")]
             return pipeline::run(self, pool, l, k, cache, gate, before_verification);
+        }
+        // Select once, outside the worker loop. The caller and helpers share
+        // this exact geometry for all three phases, including cached layers.
+        let run = match (l.n, l.fh) {
+            (16, 6) => Self::phases::<N, PATH, WOTS>,
+            #[cfg(feature = "all-scopes")]
+            (16, 10) => Self::phases::<16, 176, 560>,
+            #[cfg(feature = "all-scopes")]
+            (24, 8) => Self::phases::<24, 216, 1224>,
+            #[cfg(feature = "all-scopes")]
+            (24, 10) => Self::phases::<24, 264, 1224>,
+            #[cfg(feature = "all-scopes")]
+            (32, 9) => Self::phases::<32, 320, 2144>,
+            #[cfg(feature = "all-scopes")]
+            (32, 10) => Self::phases::<32, 352, 2144>,
+            _ => return None,
+        };
+        run(self, pool, l, k, cache, gate, before_verification)
+    }
+
+    fn phases<const WIDTH: usize, const PATH_CAP: usize, const RECORD: usize>(
+        &mut self,
+        pool: &Pool,
+        l: Layout,
+        k: Kernel<'_>,
+        cache: &[u8],
+        gate: Gate,
+        before_verification: impl FnOnce(&mut Self),
+    ) -> Option<Gate> {
+        if l.n != WIDTH
+            || l.wots_bytes != RECORD
+            || !slh_control::scope_geometry(WIDTH, l.fh, l.xh, RECORD, PATH_CAP)
+        {
+            return None;
         }
         let plan = Zeroizing::new(self.plan);
         let forest = Forest::new(l);
@@ -156,8 +193,8 @@ impl Workspace {
         let verifying = Round::new(l.layers + 1);
         let tile = |dst: &Mutex<&mut Self>, ticket| {
             let t = forest.task(l, ticket);
-            let mut root = Zeroizing::new([0u8; N]);
-            let mut private = Zeroizing::new([0u8; PATH]);
+            let mut root = Zeroizing::new([0u8; WIDTH]);
+            let mut private = Zeroizing::new([0u8; PATH_CAP]);
             let path = &mut private[..t.path_bytes(l)];
             if !k.tile(
                 &plan,
@@ -180,9 +217,9 @@ impl Workspace {
             true
         };
         let sign = |dst: &Mutex<&mut Self>, layer: usize| {
-            let mut input = Zeroizing::new([0u8; N]);
+            let mut input = Zeroizing::new([0u8; WIDTH]);
             input[..n].copy_from_slice(&dst.lock().unwrap().inputs[layer * n..(layer + 1) * n]);
-            let mut record = Zeroizing::new([0u8; WOTS]);
+            let mut record = Zeroizing::new([0u8; RECORD]);
             if !k.wots(
                 &plan,
                 layer as u32,
@@ -262,6 +299,33 @@ mod tests {
         let new = jobs * (N + PATH) + l.wots_layers() * (N + WOTS);
         assert_eq!((old, new), (72160, 32384));
         assert!(2 * new <= old);
+    }
+
+    #[test]
+    fn scope_private_arrays_fit_every_tile_and_record() {
+        let mut covered = std::collections::BTreeSet::new();
+        for set in 1..=12 {
+            for cached in 0..=2 {
+                let l = Layout::new(crate::Parameters::new(set).unwrap(), cached).unwrap();
+                let forest = Forest::new(l);
+                let path = (0..forest.bytes / l.n)
+                    .map(|i| forest.task(l, i).path_bytes(l))
+                    .max()
+                    .unwrap();
+                let fits =
+                    |xh, record, cap| slh_control::scope_geometry(l.n, l.fh, xh, record, cap);
+                assert!(fits(l.xh, l.wots_bytes, path));
+                assert!(!fits(l.xh, l.wots_bytes, path - 1));
+                assert!(!fits(l.xh, l.wots_bytes, path + 1));
+                assert!(!fits(l.xh, l.wots_bytes - 1, path));
+                assert!(!fits(l.xh, l.wots_bytes + 1, path));
+                assert!(!fits(1, l.wots_bytes, path));
+                assert!(!fits(6, l.wots_bytes, path));
+                assert_eq!(l.wots_layers(), l.layers - usize::from(cached == 2));
+                covered.insert((l.n, path, l.wots_bytes));
+            }
+        }
+        assert_eq!(covered.len(), 6);
     }
 
     #[test]

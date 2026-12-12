@@ -30,7 +30,7 @@ export RUSTFLAGS="-C link-arg=-lasan -C link-arg=-lubsan"
 features=()
 case "${2:-}" in
   "") ;;
-  single-scope|staged-wots) features=(--features "$2") ;;
+  single-scope|staged-wots|all-scopes|all-scopes,staged-wots) features=(--features "$2") ;;
   *) echo "unknown feature" >&2; exit 2 ;;
 esac
 cargo test --release --locked --lib "${features[@]}" --no-run --message-format=json > "$build/tests.jsonl"
@@ -42,4 +42,5 @@ LD_PRELOAD="$(gcc -print-file-name=libasan.so)" "$exe" --test-threads=1 \
   api_boundary_and_busy context_boundary_empty_messages_and_recovery \
   fault_refusal_scrub_and_reuse parallel_top_check_matches_keygen \
   release_requires_every_check unwinding_scrubs_workspace_and_poison_refuses_reuse \
-  every_queue_record_is_claimed_once freeze_overwrites_roots_and_refuses_short_buffers team_ pipeline_
+  every_queue_record_is_claimed_once freeze_overwrites_roots_and_refuses_short_buffers team_ pipeline_ \
+  scope_private_arrays_fit_every_tile_and_record

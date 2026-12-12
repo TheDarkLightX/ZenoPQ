@@ -575,6 +575,9 @@ fn all_648_signing_schedules_match() {
             // offsets. This deliberately exercises prepared key reuse.
             for threads in 1..=18 {
                 live.pool = Pool::new(threads).unwrap();
+                if cfg!(feature = "all-scopes") {
+                    assert!(live.layout.single_scope(live.pool.threads()));
+                }
                 let mode = (threads + usize::from(depth) + usize::from(set)) % 2;
                 let rng = (mode == 1).then_some(rand.as_slice());
                 let mut out = vec![0xfa; size + 1];
@@ -619,22 +622,28 @@ fn team_unwind_during_handoff_joins_and_scrubs() {
 }
 
 #[test]
-fn team_eligibility_matches_one_public_configuration() {
-    let mut enabled = Vec::new();
+fn team_eligibility_matches_feature_matrix() {
+    let mut enabled = 0;
+    let mut original = 0;
     for set in 1..=12 {
         for cached in 0..=2 {
             let l = Layout::new(Parameters::new(set).unwrap(), cached).unwrap();
-            for workers in 1..=18 {
-                if l.single_scope(workers) {
-                    assert_eq!(l.wots_bytes, 560);
-                    enabled.push((set, cached, workers));
-                }
+            for workers in 0..=19 {
+                let narrow = (set, cached, workers) == (2, 0, 8);
+                assert_eq!(l.original_scope(workers), narrow);
+                let expected = (cfg!(feature = "all-scopes") && (1..=18).contains(&workers))
+                    || (cfg!(feature = "single-scope") && narrow);
+                assert_eq!(l.single_scope(workers), expected);
+                original += usize::from(narrow);
+                enabled += usize::from(l.single_scope(workers));
             }
         }
     }
-    if cfg!(feature = "single-scope") {
-        assert_eq!(enabled, [(2, 0, 8)]);
+    assert_eq!(original, 1);
+    let count = if cfg!(feature = "all-scopes") {
+        648
     } else {
-        assert!(enabled.is_empty());
-    }
+        usize::from(cfg!(feature = "single-scope"))
+    };
+    assert_eq!(enabled, count);
 }
