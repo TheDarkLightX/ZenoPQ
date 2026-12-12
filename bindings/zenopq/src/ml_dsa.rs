@@ -126,6 +126,7 @@ impl MlDsaParam {
     }
 
     /// Generate a fresh key pair using 32 bytes from the OS.
+    #[cfg(feature = "os-rng")]
     pub fn keygen(self) -> Result<(Vec<u8>, SecretKey)> {
         let mut xi = Zeroizing::new([0; 32]);
         crate::random(&mut *xi)?;
@@ -396,6 +397,7 @@ impl PreparedSecretKey {
                 check_len("rnd", x, 32)?;
                 salt.copy_from_slice(x);
             }
+            #[cfg(feature = "os-rng")]
             Randomness::Os => crate::random(&mut *salt)?,
         }
         let seed = repr(&[&*self.key, &*salt, mu]);

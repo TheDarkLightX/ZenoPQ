@@ -7,15 +7,19 @@ license = "Apache-2.0 WITH LLVM-exception"
 description = "Experimental Rust ML-KEM, ML-DSA and SLH-DSA with optional Clever signing"
 
 [features]
-default = []
+default = ["slh-dsa", "ml-kem", "ml-dsa", "os-rng"]
+slh-dsa = ["dep:sha2"]
+ml-kem = []
+ml-dsa = []
+os-rng = ["dep:getrandom"]
 clever-scheduler = ["dep:scheduler"]
 all-scopes = ["clever-scheduler", "scheduler/all-scopes"]
 single-scope = ["clever-scheduler", "scheduler/single-scope"]
 staged-wots = ["clever-scheduler", "scheduler/staged-wots"]
 
 [dependencies]
-getrandom = "0.2.17"
-sha2 = "0.10.9"
+getrandom = { version = "0.2.17", optional = true }
+sha2 = { version = "0.10.9", optional = true }
 subtle = "2.6"
 zeroize = { version = "1.8", features = ["std"] }
 scheduler = { package = "clever-pq-rust-scheduler", path = "../rust-signer", optional = true }

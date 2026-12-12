@@ -2,7 +2,7 @@
 //! See the byte and validation contract in ../spec/ML-KEM.md.
 
 use crate::sponge::{sha3_256, sha3_512, shake256};
-use crate::{Error, Result, SecretBytes, SecretKey, SharedSecret, check_len, random};
+use crate::{Error, Result, SecretBytes, SecretKey, SharedSecret, check_len};
 use core::fmt;
 use subtle::{ConditionallySelectable, ConstantTimeEq};
 use zeroize::Zeroizing;
@@ -100,9 +100,10 @@ impl MlKemParam {
     }
 
     /// Generate a fresh pair using OS entropy.
+    #[cfg(feature = "os-rng")]
     pub fn keygen(self) -> Result<(Vec<u8>, SecretKey)> {
         let mut seeds = Zeroizing::new([0; 64]);
-        random(&mut *seeds)?;
+        crate::random(&mut *seeds)?;
         self.keygen_internal(&seeds[..32], &seeds[32..])
     }
 
@@ -129,9 +130,10 @@ impl MlKemParam {
     }
 
     /// Encapsulate using OS entropy.
+    #[cfg(feature = "os-rng")]
     pub fn encaps(self, ek: &[u8]) -> Result<(Vec<u8>, SharedSecret)> {
         let mut m = Zeroizing::new([0; 32]);
-        random(&mut *m)?;
+        crate::random(&mut *m)?;
         self.encaps_internal(ek, &*m)
     }
 
@@ -243,9 +245,10 @@ impl PreparedEncapsKey {
     }
 
     /// Encapsulate using OS entropy.
+    #[cfg(feature = "os-rng")]
     pub fn encaps(&self) -> Result<(Vec<u8>, SharedSecret)> {
         let mut m = Zeroizing::new([0; 32]);
-        random(&mut *m)?;
+        crate::random(&mut *m)?;
         self.encaps_internal(&*m)
     }
 

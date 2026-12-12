@@ -90,6 +90,7 @@ fn all_ml_kem_acvp_cases() {
     }
 }
 
+#[cfg(feature = "os-rng")]
 #[test]
 fn os_randomness_and_prepared_reuse() {
     for p in MlKemParam::ALL {

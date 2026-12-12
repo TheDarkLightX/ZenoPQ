@@ -1,4 +1,4 @@
-import Std
+import Init
 
 /- Arithmetic model of the public FIPS 205 layout used by the portable
    signer. Both hash suites use the same six shapes. Neither the Rust code
@@ -81,34 +81,32 @@ theorem split_tree (t h : Nat) :
   rw [Nat.and_two_pow_sub_one_eq_mod, Nat.shiftRight_eq_div_pow]
   exact ⟨Nat.mod_lt _ (Nat.pow_pos (by decide)), Nat.mod_add_div _ _⟩
 
-def advance : Nat → Nat → Nat → Nat
-  | 0, _, t => t
-  | j+1, h, t => advance j h (t >>> h)
+def advance (j h t : Nat) := t >>> (j*h)
+
+/-- The closed form for advancing j+1 layers is one actual tree shift
+    followed by the same rule for j layers. -/
+theorem advance_step (j h t : Nat) :
+    advance (j+1) h t = advance j h (t >>> h) := by
+  simp only [advance, Nat.shiftRight_eq_div_pow, Nat.div_div_eq_div_mul,
+    Nat.succ_mul, Nat.pow_add]
+  rw [Nat.mul_comm (2^h)]
 
 /-- Exactly d-1 advances reach tree zero even for 64-bit inputs. -/
 theorem top_tree (j h t : Nat) (ht : t < 2 ^ (j*h)) :
     advance j h t = 0 := by
-  induction j generalizing t with
-  | zero =>
-      rw [advance]
-      simp at ht
-      omega
-  | succ j ih =>
-      rw [advance, Nat.shiftRight_eq_div_pow]
-      apply ih
-      rw [Nat.div_lt_iff_lt_mul (Nat.pow_pos (by decide : 0 < 2))]
-      rwa [Nat.succ_mul, Nat.pow_add] at ht
+  rw [advance, Nat.shiftRight_eq_div_pow]
+  exact Nat.div_eq_of_lt ht
 
-def checksum : List UInt8 → Nat
-  | [] => 0
-  | b::bs => (30 - b.toNat / 16 - b.toNat % 16) + checksum bs
+def checksum (bs : List UInt8) : Nat :=
+  bs.foldr (fun b total => (30 - b.toNat / 16 - b.toNat % 16) + total) 0
 
 theorem checksum_bound (bs : List UInt8) :
     checksum bs ≤ 30 * bs.length := by
   induction bs with
   | nil => decide
   | cons x xs ih =>
-      simp only [checksum, List.length_cons]
+      unfold checksum at *
+      simp only [List.foldr_cons, List.length_cons]
       omega
 
 /-- WOTS+ needs only three additional base-16 digits. The bound applies

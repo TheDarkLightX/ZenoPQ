@@ -7,9 +7,14 @@ use core::{fmt, ops::Deref};
 use subtle::ConstantTimeEq;
 use zeroize::Zeroize;
 
+#[cfg(feature = "ml-dsa")]
 pub mod ml_dsa;
+#[cfg(feature = "ml-kem")]
 pub mod ml_kem;
+#[cfg(feature = "slh-dsa")]
 pub mod slh_dsa;
+#[cfg(any(feature = "slh-dsa", feature = "ml-kem", feature = "ml-dsa"))]
+#[cfg_attr(not(feature = "slh-dsa"), allow(dead_code))]
 mod sponge;
 
 /// Optional Clever-backed checked signing and scheduling.
@@ -72,13 +77,15 @@ pub type Result<T> = core::result::Result<T, Error>;
 /// Where a signer's randomness comes from.
 ///
 /// For SLH-DSA this is `opt_rand` (`n` bytes) and for ML-DSA it is `rnd` (32 bytes).
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
+#[cfg_attr(feature = "os-rng", derive(Default))]
 pub enum Randomness<'a> {
     /// The deterministic variant: SLH-DSA uses `opt_rand = PK.seed`, ML-DSA uses `rnd = 0^32`.
     Deterministic,
     /// The hedged variant with caller-supplied randomness (known-answer tests, ACVP).
     Hedged(&'a [u8]),
     /// The hedged variant with fresh OS randomness. This is the recommended default.
+    #[cfg(feature = "os-rng")]
     #[default]
     Os,
 }
@@ -146,11 +153,16 @@ impl fmt::Debug for Randomness<'_> {
         f.write_str(match self {
             Self::Deterministic => "Deterministic",
             Self::Hedged(_) => "Hedged([REDACTED])",
+            #[cfg(feature = "os-rng")]
             Self::Os => "Os",
         })
     }
 }
 
+#[cfg(all(
+    feature = "os-rng",
+    any(feature = "ml-kem", feature = "ml-dsa", feature = "slh-dsa")
+))]
 pub(crate) fn random(buf: &mut [u8]) -> Result<()> {
     getrandom::getrandom(buf).map_err(|_| {
         buf.zeroize();
@@ -158,6 +170,7 @@ pub(crate) fn random(buf: &mut [u8]) -> Result<()> {
     })
 }
 
+#[cfg(any(feature = "ml-kem", feature = "ml-dsa", feature = "slh-dsa"))]
 pub(crate) fn check_len(what: &'static str, bytes: &[u8], expected: usize) -> Result<()> {
     if bytes.len() == expected {
         Ok(())
@@ -170,6 +183,7 @@ pub(crate) fn check_len(what: &'static str, bytes: &[u8], expected: usize) -> Re
     }
 }
 
+#[cfg(any(feature = "ml-dsa", feature = "slh-dsa"))]
 pub(crate) fn check_ctx(ctx: &[u8]) -> Result<()> {
     if ctx.len() <= 255 {
         Ok(())
@@ -192,6 +206,19 @@ mod tests {
             format!("{:?}", Randomness::Hedged(&key)),
             "Hedged([REDACTED])"
         );
+        #[cfg(feature = "os-rng")]
         assert!(matches!(Randomness::default(), Randomness::Os));
+    }
+}
+
+#[cfg(all(feature = "clever-scheduler", feature = "slh-dsa"))]
+impl slh_dsa::SlhDsaParam {
+    /// Convert to the checked scheduler ID without relying on enum discriminants.
+    pub fn clever_parameters(self) -> clever::Parameters {
+        let index = Self::ALL
+            .iter()
+            .position(|&candidate| candidate == self)
+            .expect("ALL includes every SLH-DSA parameter");
+        clever::Parameters::new((index + 1) as u8).expect("twelve public parameter IDs")
     }
 }

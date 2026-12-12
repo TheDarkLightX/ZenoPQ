@@ -310,6 +310,7 @@ impl SlhDsaParam {
     }
 
     /// Generate a key pair using fresh OS randomness.
+    #[cfg(feature = "os-rng")]
     pub fn keygen(self) -> Result<(Vec<u8>, SecretKey)> {
         let mut seeds = Zeroizing::new([0u8; 96]);
         let n = self.n();
@@ -363,6 +364,7 @@ impl SlhDsaParam {
         check_len("secret key", sk, self.secret_key_len())?;
         check_ctx(mode.context())?;
         let n = self.n();
+        #[cfg(feature = "os-rng")]
         let mut random = Zeroizing::new([0u8; 32]);
         let opt = match rnd {
             Randomness::Deterministic => &sk[2 * n..3 * n],
@@ -370,6 +372,7 @@ impl SlhDsaParam {
                 check_len("addrnd", v, n)?;
                 v
             }
+            #[cfg(feature = "os-rng")]
             Randomness::Os => {
                 crate::random(&mut random[..n])?;
                 &random[..n]

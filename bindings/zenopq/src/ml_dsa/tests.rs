@@ -269,8 +269,11 @@ fn boundaries_and_domains() {
                 ..
             })
         ));
-        let fresh = prepared.sign(b"msg", b"ctx", Randomness::Os).unwrap();
-        assert!(public.verify(b"msg", b"ctx", &fresh));
+        #[cfg(feature = "os-rng")]
+        {
+            let fresh = prepared.sign(b"msg", b"ctx", Randomness::Os).unwrap();
+            assert!(public.verify(b"msg", b"ctx", &fresh));
+        }
     }
 }
 

@@ -33,3 +33,12 @@ C library. The separately enabled scheduler uses the original Clever kernels.
    runnable separately. Verify the compiled scheduler controls in the
    same source used by Cargo and distinguish model theorems from
    implementation proofs.
+
+## Feature selection
+
+Match the family switches of the upstream Rust binding. Enable all three
+families and OS entropy by default. Disabling the latter removes the OS
+variant, its default and OS-backed constructors. Caller-supplied seeds,
+deterministic signing and explicitly hedged signing remain available.
+Enabling the scheduler must be explicit and must not change portable
+signatures. Every combination of the four portable switches must build.
