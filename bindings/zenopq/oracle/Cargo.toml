@@ -1,0 +1,9 @@
+[package]
+name = "zenopq-oracle"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+zenopq = { path = ".." }
+clever-pq = { path = "../../rust" }
