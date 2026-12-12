@@ -260,3 +260,59 @@ positive median warm savings against compact Rust in each block and a
 positive lower endpoint of the pooled paired 95% bootstrap interval.
 Otherwise leave this path opt-in. Report the separate result versus C.
 This confirmation cannot overturn the original multi-workload C gate.
+
+## Revision 1.4. Checked preparation of dependent WOTS records
+
+The target is SHA2-128f, no cache, eight threads including the caller.
+Keep the public API, all reference calls and all release conditions of
+revision 1.3. The reference for scheduling is 5a35280 with single-scope.
+The upstream C baseline remains cf5b35d. No other shape is eligible.
+
+This experiment moves private preparation ahead of the global tree join.
+A slot may reduce when all of its own rows have committed successfully.
+The WOTS kernel may consume that checked slot immediately. Keep its
+result in private pending space until every reduction, including the top
+public-root comparison, has succeeded. The candidate must not contain
+these WOTS bytes before the global tree gate. No verification may read a
+partial image. Only the completed frozen image may be verified.
+
+1. There are 154 distinct tree tickets. Canonical rows 0 through 87
+   represent 22 XMSS slots with two parts and independent primary and
+   twin calls per part. Rows 88 through 153 represent 33 FORS pairs
+   in slot zero. Schedule the contiguous 66-row FORS block after a
+   public cut in 0 through 88 XMSS rows. The mapping must be bijective.
+2. Commit each root and primary path once under exclusive access.
+   Mark its canonical row only after those writes. Duplicate or invalid
+   completions fail. A slot is ready exactly when every required row is
+   marked. Each slot reduces once. Explicitly compare all FORS pairs and
+   require success of the original native reduction for every slot.
+   Slot 22 checks the top root. It must never produce a WOTS record.
+3. For each checked slot i below 22, prepare one 560-byte record from
+   its own 16-byte input, outside the publication lock. Store it at
+   2464 + 560i in the existing 17088-byte root and snapshot region.
+   The first 2464 bytes still hold all roots. No pending byte may
+   alias a root, another record, caller storage or the live candidate.
+   Wipe private temporaries and the entire region on admitted exit.
+4. Close only after 154 successful claims and writes with no failure.
+   Check all 154 row marks, 23 reduction marks and 22 record marks.
+   Commit pending record i to candidate offset 3712 + 608i only after
+   the tree gate. Preserve the prefix and all 48-byte authentication
+   paths. Freeze the full candidate, verify every slot, rebind and
+   release as before. Every mismatch, omission or phase failure must
+   prevent release. No worker waits for a specific peer to arrive.
+5. The model assumes honest native results, correct borrowing, exclusive
+   publication, linearized claims and a working scoped join. Prove the
+   schedule, readiness and memory boundaries separately. A formal proof
+   of the full runtime, cryptography or machine side channels is outside
+   this claim.
+
+Choose the cut on separate calibration keys. Compare against 5a35280
+and upstream C with identical reference checks and new keys for short
+and sustained signing. Also compare the compact default. Keep each
+baseline separate. Evidence for promotion requires at least 5% median
+paired elapsed savings against single-scope in each of two new blocks of
+256-signature batches, a positive lower endpoint of the pooled paired
+95% bootstrap interval, no more than 3% median paired CPU increase,
+no extra tracked payload and no short-call warm regression over 5%.
+No expansion of the configuration set or relaxation of the original C
+speed criterion is implied. Keep an inconclusive path experimental.
