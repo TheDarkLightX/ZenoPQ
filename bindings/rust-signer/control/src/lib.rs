@@ -631,3 +631,15 @@ pub fn prepared(rows:&[u8], reduced:&[u8], records:&[u8]) -> (ok:bool)
         marked(rows,0,154) && marked(reduced,0,23) && marked(records,0,22)
 }
 }
+
+verus! {
+/// The only geometry admitted by the specialized single-scope signer.
+/// On success the two common capacities are sufficient and minimal.
+pub fn team_geometry(n:usize, fh:usize, xh:usize, wots:usize) -> (ok:bool)
+    ensures ok == (n == 16 && fh == 6 && xh == 2 && wots == 560),
+            ok ==> n * (fh + 1) == 112 && n * xh == 32 && (2*n + 3)*n == wots,
+            ok ==> (forall |cap:int| #[trigger] fits(cap, n*(fh+1), n*xh) == (cap >= 112)),
+{
+    n == 16 && fh == 6 && xh == 2 && wots == 560
+}
+}

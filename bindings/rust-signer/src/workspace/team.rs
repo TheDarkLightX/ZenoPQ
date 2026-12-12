@@ -1,6 +1,6 @@
 //! Scoped helpers may arrive late or leave between phases. The caller can
 //! drain every queue alone. Each phase has a distinct cursor and lifetime.
-use super::{Forest, Layout, MAX_PATH, Workspace};
+use super::{Forest, Layout, Workspace};
 use crate::Pool;
 use pq_native::{DIGEST_BYTES, Kernel};
 use slh_control::Gate;
@@ -12,6 +12,10 @@ use std::sync::{Mutex, RwLock};
 use zeroize::Zeroizing;
 
 const PAUSES: usize = 8192;
+// The eligibility check and team_geometry fix all sizes before any job.
+const N: usize = 16;
+const PATH: usize = 7 * N;
+const WOTS: usize = 35 * N;
 
 struct Round<T> {
     data: RwLock<Option<T>>,
@@ -137,7 +141,7 @@ impl Workspace {
         gate: Gate,
         before_verification: impl FnOnce(&mut Self),
     ) -> Option<Gate> {
-        if !gate.ready(1) || l.wots_bytes != 35 * 16 {
+        if !gate.ready(1) || !slh_control::team_geometry(l.n, l.fh, l.xh, l.wots_bytes) {
             return None;
         }
         #[cfg(feature = "staged-wots")]
@@ -152,8 +156,8 @@ impl Workspace {
         let verifying = Round::new(l.layers + 1);
         let tile = |dst: &Mutex<&mut Self>, ticket| {
             let t = forest.task(l, ticket);
-            let mut root = Zeroizing::new([0u8; 32]);
-            let mut private = Zeroizing::new([0u8; MAX_PATH]);
+            let mut root = Zeroizing::new([0u8; N]);
+            let mut private = Zeroizing::new([0u8; PATH]);
             let path = &mut private[..t.path_bytes(l)];
             if !k.tile(
                 &plan,
@@ -176,9 +180,9 @@ impl Workspace {
             true
         };
         let sign = |dst: &Mutex<&mut Self>, layer: usize| {
-            let mut input = Zeroizing::new([0u8; 32]);
+            let mut input = Zeroizing::new([0u8; N]);
             input[..n].copy_from_slice(&dst.lock().unwrap().inputs[layer * n..(layer + 1) * n]);
-            let mut record = Zeroizing::new([0u8; 35 * 16]);
+            let mut record = Zeroizing::new([0u8; WOTS]);
             if !k.wots(
                 &plan,
                 layer as u32,
@@ -231,6 +235,34 @@ impl Workspace {
 mod tests {
     use super::*;
     use std::sync::Barrier;
+
+    #[test]
+    fn team_private_array_budget() {
+        let l = Layout::new(crate::Parameters::new(2).unwrap(), 0).unwrap();
+        assert!(slh_control::team_geometry(l.n, l.fh, l.xh, l.wots_bytes));
+        for bad in [
+            (32, 6, 2, 560),
+            (16, 7, 2, 560),
+            (16, 6, 3, 560),
+            (16, 6, 2, 561),
+        ] {
+            assert!(!slh_control::team_geometry(bad.0, bad.1, bad.2, bad.3));
+        }
+        let forest = Forest::new(l);
+        let jobs = forest.bytes / l.n;
+        let longest = (0..jobs)
+            .map(|i| forest.task(l, i).path_bytes(l))
+            .max()
+            .unwrap();
+        assert_eq!(
+            (jobs, l.wots_layers(), l.n, longest, l.wots_bytes),
+            (154, 22, N, PATH, WOTS)
+        );
+        let old = jobs * (32 + 352) + l.wots_layers() * (32 + 560);
+        let new = jobs * (N + PATH) + l.wots_layers() * (N + WOTS);
+        assert_eq!((old, new), (72160, 32384));
+        assert!(2 * new <= old);
+    }
 
     #[test]
     fn team_claim_boundaries_and_completions() {

@@ -35,16 +35,21 @@ def main():
     parser.add_argument("--compact", action="store_true", help="use 3a3017e instead of fb3faa6")
     parser.add_argument("--single-scope", action="store_true",
                         help="enable the experimental path and compare with 3a3017e")
-    parser.add_argument("--staged-wots", choices=("team", "compact"),
-                        help="compare staged WOTS to a selected Rust scheduler")
+    experiment = parser.add_mutually_exclusive_group()
+    experiment.add_argument("--staged-wots", choices=("team", "compact"),
+                            help="compare staged WOTS to a selected Rust scheduler")
+    experiment.add_argument("--scratch", choices=("team", "compact"),
+                            help="compare the smaller temporary arrays to a selected scheduler")
     options = parser.parse_args()
-    if options.staged_wots and (options.compact or options.single_scope):
-        parser.error("--staged-wots needs only its baseline name")
+    comparison = options.staged_wots or options.scratch
+    if comparison and (options.compact or options.single_scope):
+        parser.error("specify only one comparison")
     base = COMPACT if options.compact or options.single_scope else EARLY
     features = ["--features", f"{CRATE}/single-scope"] if options.single_scope else []
-    if options.staged_wots:
-        base = TEAM if options.staged_wots == "team" else COMPACT
-        features = ["--features", f"{CRATE}/staged-wots"]
+    if comparison:
+        base = TEAM if comparison == "team" else COMPACT
+        feature = "single-scope" if options.scratch else "staged-wots"
+        features = ["--features", f"{CRATE}/{feature}"]
         if base == TEAM:
             features += ["--features", "previous/single-scope"]
     target = Path(os.environ.get("CARGO_TARGET_DIR", HERE / "target")).resolve()
@@ -88,8 +93,8 @@ def main():
         subprocess.run(["cargo", "build", "--release", "--locked", "--offline",
                         "--target-dir", str(target), *features], cwd=project, check=True)
         exe = target / "release/compare-previous"
-        if options.staged_wots:
-            exe = Path(shutil.copy2(exe, exe.with_name(f"against-{options.staged_wots}")))
+        if comparison:
+            exe = Path(shutil.copy2(exe, exe.with_name(f"against-{comparison}")))
         print(exe)
 
 

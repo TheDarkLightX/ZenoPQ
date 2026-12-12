@@ -1,4 +1,4 @@
-"""Collect or replay staged WOTS comparisons. Use a fresh output directory."""
+"""Collect or replay staged WOTS and scratch comparisons. Use a fresh output directory."""
 import argparse
 import csv
 from hashlib import sha256
@@ -13,16 +13,16 @@ HERE = Path(__file__).parent
 DRIVERS = {"team": "against-team", "C": "bench", "compact": "against-compact"}
 
 
-def schedule():
+def schedule(scratch):
     for block, names in (("a", list(DRIVERS)), ("b", list(reversed(DRIVERS)))):
         for ref in names:
             for kind, count in (("short", 64), ("batch", 16)):
-                start = (1_100_000_129 + 20_000_000 * list(DRIVERS).index(ref)
+                start = (1_100_000_129 + 100_000_000 * scratch + 20_000_000 * list(DRIVERS).index(ref)
                          + 2_000_000 * (block == "b") + 500_000 * (kind == "batch"))
                 yield ref, block, kind, count, start
 
 
-def collect(dest, binaries):
+def collect(dest, binaries, scratch):
     def identities():
         return {name: sha256((binaries / name).read_bytes()).hexdigest()
                 for name in DRIVERS.values()}
@@ -33,7 +33,7 @@ def collect(dest, binaries):
     dest.mkdir()
     (dest / "hz").write_text(f"{os.sysconf('SC_CLK_TCK')}\n")
     (dest / "binaries.sha").write_text("".join(f"{h}  {s}\n" for s, h in hashes.items()))
-    for ref, block, kind, count, seed in schedule():
+    for ref, block, kind, count, seed in schedule(scratch):
         path = dest / f"{ref}-{block}-{kind}.csv"
         args = ["taskset", "-c", "0-7", str((binaries / DRIVERS[ref]).resolve()),
                 "2", "8", "0", str(count), str(seed)]
@@ -46,12 +46,12 @@ def collect(dest, binaries):
         raise RuntimeError("benchmark driver changed during collection")
 
 
-def check(dest):
+def check(dest, scratch):
     groups = {}
     seen = set()
     hz = int((dest / "hz").read_text())
     assert hz > 0
-    for ref, block, kind, count, seed in schedule():
+    for ref, block, kind, count, seed in schedule(scratch):
         with (dest / f"{ref}-{block}-{kind}.csv").open() as stream:
             data = [{k: int(v) for k, v in row.items()} for row in csv.DictReader(stream)]
         assert len(data) == count * 2
@@ -102,7 +102,13 @@ def check(dest):
               and scores["team", "pooled", "wall"][1] > 0
               and scores["team", "pooled", "cpu"][0] >= -.03
               and scores["team", "pooled", "warm"][0] >= -.05)
-    print(f"{len(seen)} pairs. Promotion criteria met: {passed}")
+    if scratch:
+        # Runtime guard only. team_private_array_budget checks declared bytes.
+        passed = not any(all(scores["team", block, label][0] < -.05 for block in ("a", "b"))
+                         for label in ("wall", "cpu"))
+        print(f"{len(seen)} pairs. Scratch regression guard passed: {passed}")
+    else:
+        print(f"{len(seen)} pairs. Promotion criteria met: {passed}")
 
 
 if __name__ == "__main__":
@@ -111,9 +117,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("directory", nargs="?", type=Path)
     parser.add_argument("--collect", type=Path, metavar="BINARY_DIR")
+    parser.add_argument("--scratch", action="store_true",
+                        help="use the disjoint keys for the temporary-buffer comparison")
     args = parser.parse_args()
     if args.collect:
         if not args.directory:
             parser.error("choose a fresh directory")
-        collect(args.directory, args.collect)
-    check(args.directory or HERE / "measurements/staged")
+        collect(args.directory, args.collect, args.scratch)
+    data = "scratch" if args.scratch else "staged"
+    check(args.directory or HERE / "measurements" / data, args.scratch)
