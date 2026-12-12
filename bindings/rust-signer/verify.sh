@@ -48,3 +48,17 @@ fi
 grep -F 'postcondition not satisfied' "$tmp/log"
 grep -F 'complete(claims' "$tmp/log"
 echo 'PASS Verus rejected a missing write count'
+
+# A missing pending WOTS record must block the handoff.
+sed 's/marked(reduced,0,23) && marked(records,0,22)/marked(reduced,0,23)/' control/src/lib.rs > "$tmp/lib.rs"
+if cmp -s control/src/lib.rs "$tmp/lib.rs"; then
+  echo 'pending record mutation site missing' >&2
+  exit 1
+fi
+if "$checker" --crate-type=lib --no-cheating "$tmp/lib.rs" >"$tmp/log" 2>&1; then
+  echo 'unexpected acceptance of a missing pending record' >&2
+  exit 1
+fi
+grep -F 'postcondition not satisfied' "$tmp/log"
+grep -F 'rows@.len()==154' "$tmp/log"
+echo 'PASS Verus rejected omission of the pending record check'

@@ -103,3 +103,19 @@ pub open spec fn complete(claims: int, writes: int, required: int, failed: bool)
     !failed && claims == required && writes == required
 }
 }
+
+verus! {
+/// Row order and slot dependencies for the uncached SHA2-128f pipeline.
+pub open spec fn canonical(i: int, cut: int) -> int {
+    if i < cut { i } else if i < cut + 66 { 88 + i - cut } else { i - 66 }
+}
+pub open spec fn position_of(row: int, cut: int) -> int {
+    if row < cut { row } else if row < 88 { row + 66 } else { cut + row - 88 }
+}
+pub open spec fn owner(row: int) -> int { if row < 88 { 1 + row / 4 } else { 0 } }
+pub open spec fn start_of(slot:int) -> int { if slot == 0 { 88 } else { 4*(slot-1) } }
+pub open spec fn end_of(slot:int) -> int { if slot == 0 { 154 } else { 4*slot } }
+pub open spec fn present(marks:Seq<u8>, lo:int, hi:int) -> bool {
+    forall |i:int| lo <= i < hi ==> #[trigger] marks[i] == 1u8
+}
+}

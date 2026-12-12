@@ -94,6 +94,39 @@ struct View<'a> {
     diffs: Mutex<&'a mut [u8]>,
 }
 
+impl<'a> View<'a> {
+    fn freeze(w: &'a mut Workspace, l: Layout) -> Option<Self> {
+        if !slh_control::freeze(&mut w.sealed, &w.stage) {
+            return None;
+        }
+        w.diffs.fill(1);
+        Some(Self {
+            digest: &w.digest,
+            snapshot: &w.sealed[..l.sig_bytes],
+            inputs: &w.inputs[..l.layers * l.n],
+            diffs: Mutex::new(&mut w.diffs),
+        })
+    }
+
+    fn check(&self, k: Kernel<'_>, slot: usize) -> bool {
+        let mut diff = Zeroizing::new(1u8);
+        if !k.verify(
+            slot as u32,
+            self.digest,
+            self.snapshot,
+            self.inputs,
+            &mut diff,
+        ) {
+            return false;
+        }
+        self.diffs.lock().unwrap()[slot] = *diff;
+        true
+    }
+}
+
+#[cfg(feature = "staged-wots")]
+mod pipeline;
+
 impl Workspace {
     pub(crate) fn run_team(
         &mut self,
@@ -106,6 +139,10 @@ impl Workspace {
     ) -> Option<Gate> {
         if !gate.ready(1) || l.wots_bytes != 35 * 16 {
             return None;
+        }
+        #[cfg(feature = "staged-wots")]
+        if l.single_scope(pool.threads()) {
+            return pipeline::run(self, pool, l, k, cache, gate, before_verification);
         }
         let plan = Zeroizing::new(self.plan);
         let forest = Forest::new(l);
@@ -155,20 +192,7 @@ impl Workspace {
                 .copy_from_slice(&record[..l.wots_bytes]);
             true
         };
-        let verify = |view: &View<'_>, slot: usize| {
-            let mut diff = Zeroizing::new(1u8);
-            if !k.verify(
-                slot as u32,
-                view.digest,
-                view.snapshot,
-                view.inputs,
-                &mut diff,
-            ) {
-                return false;
-            }
-            view.diffs.lock().unwrap()[slot] = *diff;
-            true
-        };
+        let verify = |view: &View<'_>, slot| view.check(k, slot);
 
         trees.post(Mutex::new(self));
         pool.together(
@@ -195,16 +219,7 @@ impl Workspace {
                     return None;
                 }
                 before_verification(w);
-                if !slh_control::freeze(&mut w.sealed, &w.stage) {
-                    return None;
-                }
-                w.diffs.fill(1);
-                verifying.post(View {
-                    digest: &w.digest,
-                    snapshot: &w.sealed[..l.sig_bytes],
-                    inputs: &w.inputs[..l.layers * n],
-                    diffs: Mutex::new(&mut w.diffs),
-                });
+                verifying.post(View::freeze(w, l)?);
                 verifying.finish(&verify)?;
                 Some(gate.advance(3, true))
             },

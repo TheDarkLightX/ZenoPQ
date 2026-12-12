@@ -548,3 +548,86 @@ pub fn phase_complete(claims: usize, writes: usize, jobs: usize, failed: bool) -
     !failed && claims == jobs && writes == jobs
 }
 }
+
+verus! {
+/// Place all FORS jobs after exactly cut XMSS jobs without changing the
+/// canonical destination of any primary or twin.
+pub fn pipeline_row(i:usize, cut:usize) -> (r:usize)
+    requires i < 154, cut <= 88,
+    ensures r == canonical(i as int, cut as int), r < 154,
+            position_of(r as int,cut as int) == i,
+{
+    if i < cut { i } else if i < cut + 66 { 88 + i - cut } else { i - 66 }
+}
+
+pub proof fn pipeline_inverse(row:int, cut:int)
+    requires 0 <= row < 154, 0 <= cut <= 88,
+    ensures 0 <= position_of(row,cut) < 154,
+            canonical(position_of(row,cut),cut) == row,
+{}
+
+pub fn slot_range(slot:usize) -> (r:(usize,usize))
+    requires slot < 23,
+    ensures r.0 == start_of(slot as int), r.1 == end_of(slot as int),
+            r.0 < r.1 <= 154,
+{
+    if slot == 0 { (88,154) } else { (4*(slot-1),4*slot) }
+}
+
+pub proof fn slot_partition(row:int, slot:int)
+    requires 0 <= row < 154, 0 <= slot < 23,
+    ensures (start_of(slot) <= row < end_of(slot)) == (owner(row) == slot),
+{}
+
+pub fn marked(marks:&[u8], lo:usize, hi:usize) -> (ok:bool)
+    requires lo <= hi <= marks.len(),
+    ensures ok == present(marks@,lo as int,hi as int),
+{
+    let mut i=lo;
+    while i < hi
+        invariant lo <= i <= hi <= marks.len(), present(marks@,lo as int,i as int),
+        decreases hi-i,
+    {
+        if marks[i] != 1 { return false; }
+        i += 1;
+    }
+    true
+}
+
+/// Validate a successful publication. A previously absent row must be
+/// within its own dependency interval. A duplicate can never fire twice.
+pub fn arrive(marks:&mut [u8], row:usize) -> (r:Option<(usize,bool)>)
+    ensures
+        r.is_some() == (old(marks)@.len() == 154 && row < 154 && old(marks)@[row as int] == 0u8),
+        r.is_none() ==> final(marks)@ == old(marks)@,
+        r.is_some() ==> final(marks)@ == old(marks)@.update(row as int,1u8),
+        r.is_some() ==> r.unwrap().0 == owner(row as int) && r.unwrap().0 < 23,
+        r.is_some() ==> !present(old(marks)@,start_of(owner(row as int)),end_of(owner(row as int))),
+        r.is_some() ==> r.unwrap().1 == present(final(marks)@,start_of(owner(row as int)),end_of(owner(row as int))),
+{
+    if marks.len() != 154 || row >= 154 || marks[row] != 0 { return None; }
+    let slot=if row < 88 { 1 + row/4 } else { 0 };
+    let (lo,hi) = slot_range(slot);
+    proof { slot_partition(row as int,slot as int); }
+    assert(lo <= row < hi);
+    marks[row]=1;
+    Some((slot,marked(marks,lo,hi)))
+}
+
+pub fn record_offsets(i:usize) -> (r:(usize,usize))
+    requires i < 22,
+    ensures r.0 == 2464 + 560*i, r.1 == 3712 + 608*i,
+            2464 <= r.0, r.0 + 560 <= 14784,
+            3712 <= r.1, r.1 + 560 + 48 <= 17088,
+{
+    (2464 + i*560,3712 + i*608)
+}
+
+pub fn prepared(rows:&[u8], reduced:&[u8], records:&[u8]) -> (ok:bool)
+    ensures ok == (rows@.len()==154 && reduced@.len()==23 && records@.len()==22 &&
+        present(rows@,0,154) && present(reduced@,0,23) && present(records@,0,22)),
+{
+    rows.len()==154 && reduced.len()==23 && records.len()==22 &&
+        marked(rows,0,154) && marked(reduced,0,23) && marked(records,0,22)
+}
+}
