@@ -23,3 +23,11 @@ sha2 = { version = "0.10.9", optional = true }
 subtle = "2.6"
 zeroize = { version = "1.8", features = ["std"] }
 scheduler = { package = "clever-pq-rust-scheduler", path = "../rust-signer", optional = true }
+
+[[example]]
+name = "portable"
+required-features = ["ml-kem", "ml-dsa", "slh-dsa", "os-rng"]
+
+[[example]]
+name = "checked_batch"
+required-features = ["slh-dsa", "single-scope", "os-rng"]

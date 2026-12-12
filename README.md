@@ -1,32 +1,37 @@
 # ZenoPQ
 
 ZenoPQ is an independent research fork of [cleverlang/clever-pq](https://github.com/cleverlang/clever-pq).
-We are building a safe Rust scheduler for the SLH-DSA signer and checking its
-control logic with Verus. Lean checks storage bounds, job accounting and signature assembly. The cryptographic
-kernels still come from Clever.
-The Rust signer is experimental and opt-in. The existing language bindings
-remain unchanged.
+The new [zenopq crate](bindings/zenopq/README.md) implements all 17 parameter sets
+exposed by the upstream Rust binding in portable Rust. It forbids unsafe
+Rust in the crate and builds without the generated C kernels by default.
+The original bindings and kernels remain unchanged.
 
-- [Rust signer and build instructions](bindings/rust-signer/README.md)
-- [Specification and acceptance criteria](bindings/rust-signer/SPECIFICATION.md)
-- [Verified control code](bindings/rust-signer/control/src/lib.rs)
-- [Lean model and memory bound](bindings/rust-signer/proofs/Workspace.lean)
-- [Current measurements and replay instructions](bindings/rust-signer/SCHEDULING.md)
-- [Original single-scope experiment](bindings/rust-signer/TEAM.md)
-- [Earlier compact workspace results](bindings/rust-signer/RESULTS.md)
+| Use | Entry point |
+|---|---|
+| Key exchange, signing and verification | [Portable example](bindings/zenopq/examples/portable.rs) and [API contracts](bindings/zenopq/spec/Scope.md) |
+| SLH-DSA signing with the original Clever kernels | [Rust scheduler](bindings/rust-signer/README.md) and [all 648 configurations](bindings/rust-signer/ALL-SCOPES.md) |
+| Multiple independent signing requests | [Batch example](bindings/zenopq/examples/checked_batch.rs), [resource limits](bindings/rust-signer/BATCH.md) and [measurements](bindings/rust-signer/measurements/batch/README.md) |
+| Reproduce the checks | [Vector tests, upstream comparisons and proof coverage](bindings/zenopq/README.md#reproducing-the-checks) |
 
-For uncached SHA2-128f with eight threads, the optional single-scope
-scheduler now uses 55.12% fewer bytes summed over four temporary arrays
-across all jobs. Its warm calls took 11.15% less time than compact Rust.
-The sustained difference against compact Rust was inconclusive. Sustained
-calls took 25.82% more time than upstream C in this experiment. An alternative
-that starts WOTS jobs earlier missed its speed target. Both remain opt-in.
+```sh
+cd bindings/zenopq
+cargo run --release --locked --example portable
+```
 
-The Verus proof covers the control functions. Native calls, the thread runtime,
-cryptographic correctness and machine-level timing remain outside it.
+In the measured uncached SHA2-128f workload with 256 queued requests and
+eight signing threads, the optional four-signer Rust batch configuration
+delivered 28.29% higher paired throughput than one Rust signer. It held
+four copies of the key and signer state. The comparison with four C
+signers was inconclusive. These measurements apply to the Clever-backed
+scheduler only.
 
-ZenoPQ contributors modified this README and added the Rust signer under
-`bindings/rust-signer`. The original code is copyright 2026 betterclever.
+This is experimental, unaudited software. Verus checks selected arithmetic,
+permutation and scheduling code. Lean checks mathematical models of layout,
+job accounting and publication. End-to-end cryptographic correctness,
+machine-level timing and physical fault resistance remain open.
+
+ZenoPQ contributors modified this README and added `bindings/zenopq`
+and `bindings/rust-signer`. The original code is copyright 2026 betterclever.
 See [LICENSE](LICENSE) and [NOTICE](NOTICE) for attribution and terms.
 ZenoPQ has no affiliation with the upstream developers.
 

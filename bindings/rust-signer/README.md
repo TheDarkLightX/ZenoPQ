@@ -12,14 +12,25 @@ this crate. The research feature `staged-wots` enables `single-scope` and
 selects early preparation on that same configuration. It missed the
 [performance target](SCHEDULING.md#measurements).
 
+Enable [all-scopes](ALL-SCOPES.md) to run one scope for every set,
+worker count and cache depth. Adding `staged-wots` to that build changes
+only the uncached eight-thread SHA2-128f case. The [lease model](LEASES.md)
+describes worker ownership through completion and withdrawal.
+
+For independent requests, [BatchSigner](BATCH.md) chooses the fastest
+eligible profile supplied by the caller under thread, signer payload,
+service and CPU limits. See [the working example](../zenopq/examples/checked_batch.rs)
+and [paired measurements](measurements/batch/README.md). Each signer
+retains a separate copy of the secret key.
+
 ## Scope of verification
 
 Verus checks [the executable control core](control/src/lib.rs) against
 [the mathematical predicates](control/src/contract.rs). Cargo links that
-same source. The proof script requires rejection of four deliberately
+same source. The proof script requires rejection of six deliberately
 incorrect variants. They skip snapshot comparison, leave a nonzero byte
-after a snapshot, accept an incomplete write count or omit the pending
-record check.
+after a snapshot, accept an incomplete write count, omit the pending
+record check, change the tie rule or bypass a service limit.
 
 | Property | Evidence | Boundary |
 |---|---|---|
@@ -32,6 +43,7 @@ record check.
 | Bytewise merge | Verus proves OR and zero identity for both inputs | The upstream packed-tree ABI supplies a single contributing path. |
 | Phase order, refusal, exact slot count, every byte zero, candidate equality | Verus over the state transitions and actual comparison loops | Native success bits and the shell's calls of these transitions are assumed truthful. |
 | Signature release | A move-only permit borrows the approved bytes through native release. Verus checks the final equality decision. | Native release, the zeroing guard and the ABI are tested separately. |
+| Batch selection | Verus checks row scoring and the first minimum over scores. [Lean](proofs/Leases.lean) separately checks worker leases. | The Rust shell computes sizes, supplies profiles and enforces synchronization. |
 | Cache choice | Verus proves feasibility, minimum modeled cost and ties for all u64 costs and counts | Supplied measurements need to represent future calls. |
 
 The scheduler crate forbids unsafe Rust. Its [native dependency](native/src/lib.rs)
@@ -90,7 +102,7 @@ For the memory, phase and assembly models use Lean 4.30.0, pinned in
 `proofs/lean-toolchain`. With that version installed, run the following.
 
 ```sh
-(cd proofs && lean Workspace.lean && lean Team.lean && lean Pending.lean)
+(cd proofs && lean Workspace.lean && lean Team.lean && lean Pending.lean && lean Leases.lean)
 python3 verify_measurements.py
 python3 verify_team.py
 python3 confirm_team.py
@@ -119,6 +131,8 @@ export PQ_VECTORS="$(cd ../../tests/vectors/slhdsa && pwd)"
 cargo test --release --locked --lib -- --include-ignored --test-threads=1
 cargo test --release --locked --features single-scope --lib -- --include-ignored --test-threads=1
 cargo test --release --locked --features staged-wots --lib -- --include-ignored --test-threads=1
+cargo test --release --locked --features all-scopes --lib -- --include-ignored --test-threads=1
+cargo test --release --locked --features all-scopes,staged-wots --lib -- --include-ignored --test-threads=1
 ./sanitize.sh glue
 ./sanitize.sh glue single-scope
 ./sanitize.sh glue staged-wots
