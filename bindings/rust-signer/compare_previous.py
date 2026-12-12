@@ -7,12 +7,14 @@ from pathlib import Path
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 
 HERE = Path(__file__).resolve().parent
 EARLY = "fb3faa6ba60f4a7a4bccf91639d8f8fdd79a6e6d"
 COMPACT = "3a3017ea7ca292deda9eb080ef34e2ea7fefa119"
+TEAM = "5a35280686af7def7ab3bf75edd4414399b25e9f"
 CRATE = "clever-pq-rust-scheduler"
 
 
@@ -33,9 +35,18 @@ def main():
     parser.add_argument("--compact", action="store_true", help="use 3a3017e instead of fb3faa6")
     parser.add_argument("--single-scope", action="store_true",
                         help="enable the experimental path and compare with 3a3017e")
+    parser.add_argument("--staged-wots", choices=("team", "compact"),
+                        help="compare staged WOTS to a selected Rust scheduler")
     options = parser.parse_args()
+    if options.staged_wots and (options.compact or options.single_scope):
+        parser.error("--staged-wots needs only its baseline name")
     base = COMPACT if options.compact or options.single_scope else EARLY
     features = ["--features", f"{CRATE}/single-scope"] if options.single_scope else []
+    if options.staged_wots:
+        base = TEAM if options.staged_wots == "team" else COMPACT
+        features = ["--features", f"{CRATE}/staged-wots"]
+        if base == TEAM:
+            features += ["--features", "previous/single-scope"]
     target = Path(os.environ.get("CARGO_TARGET_DIR", HERE / "target")).resolve()
     with tempfile.TemporaryDirectory(prefix="zenopq-compare-") as tmp:
         project = Path(tmp)
@@ -43,6 +54,10 @@ def main():
         (old / "src").mkdir(parents=True)
         for name in ("lib", "layout", "pool", "workspace"):
             (old / f"src/{name}.rs").write_text(previous(base, f"src/{name}.rs"))
+        if base == TEAM:
+            (old / "src/workspace").mkdir()
+            file = "src/workspace/team.rs"
+            (old / file).write_text(previous(base, file))
         manifest = swap(previous(base, "Cargo.toml"), CRATE, "previous")
         for name in ("native", "control"):
             manifest = swap(manifest, f'path = "{name}"', f'path = {json.dumps(str(HERE / name))}')
@@ -72,7 +87,10 @@ def main():
         (project / "src/main.rs").write_text(driver)
         subprocess.run(["cargo", "build", "--release", "--locked", "--offline",
                         "--target-dir", str(target), *features], cwd=project, check=True)
-        print(target / "release/compare-previous")
+        exe = target / "release/compare-previous"
+        if options.staged_wots:
+            exe = Path(shutil.copy2(exe, exe.with_name(f"against-{options.staged_wots}")))
+        print(exe)
 
 
 if __name__ == "__main__":
