@@ -2,7 +2,7 @@
 
 ZenoPQ is an independent research fork of [cleverlang/clever-pq](https://github.com/cleverlang/clever-pq).
 We are building a safe Rust scheduler for the SLH-DSA signer and checking its
-control logic with Verus. Lean checks storage bounds and job accounting. The cryptographic
+control logic with Verus. Lean checks storage bounds, job accounting and signature assembly. The cryptographic
 kernels still come from Clever.
 The Rust signer is experimental and opt-in. The existing language bindings
 remain unchanged.
@@ -11,14 +11,16 @@ remain unchanged.
 - [Specification and acceptance criteria](bindings/rust-signer/SPECIFICATION.md)
 - [Verified control code](bindings/rust-signer/control/src/lib.rs)
 - [Lean model and memory bound](bindings/rust-signer/proofs/Workspace.lean)
-- [Paired results against prior Rust and upstream C](bindings/rust-signer/TEAM.md)
+- [Current measurements and replay instructions](bindings/rust-signer/SCHEDULING.md)
+- [Original single-scope experiment](bindings/rust-signer/TEAM.md)
 - [Earlier compact workspace results](bindings/rust-signer/RESULTS.md)
 
 For uncached SHA2-128f with eight threads, the optional single-scope
-scheduler reduced median paired warm time by 9.55% against compact Rust.
-In sustained batches it used 13.36% less wall time than compact Rust and
-8.96% more than upstream C. The measured CPU difference against compact
-Rust was inconclusive. The feature remains off by default.
+scheduler now uses 55.12% fewer bytes summed over four temporary arrays
+across all jobs. Its warm calls took 11.15% less time than compact Rust.
+The sustained difference against compact Rust was inconclusive. Sustained
+calls took 25.82% more time than upstream C in this experiment. An alternative
+that starts WOTS jobs earlier missed its speed target. Both remain opt-in.
 
 The Verus proof covers the control functions. Native calls, the thread runtime,
 cryptographic correctness and machine-level timing remain outside it.

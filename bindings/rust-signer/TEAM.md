@@ -1,5 +1,8 @@
 # Single-scope signer results
 
+This report describes the original scheduler through [5a35280](https://github.com/TheDarkLightX/ZenoPQ/tree/5a35280686af7def7ab3bf75edd4414399b25e9f).
+See [the follow-up](SCHEDULING.md) for the smaller arrays and staged WOTS experiment.
+
 **Decision.** The `single-scope` Cargo feature is off by default. It applies
 only to SHA2-128f with eight caller-inclusive threads and cache depth zero.
 It reduced elapsed time relative to the compact Rust scheduler. We did
